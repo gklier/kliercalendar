@@ -205,10 +205,10 @@
     const ap = cfg.appearance || "auto";
     const light = ap === "auto" ? sunUp : ap === "light";      // Settings can pin the look to light or dark
     const kind = w && w.current ? window.Icons.classify(w.current.icon).kind : "clear";
-    const wet = ["rain", "thunder", "sleet", "snow"].includes(kind), grey = ["cloudy", "fog"].includes(kind);
+    const wet = ["rain", "thunder", "sleet", "snow"].includes(kind), gray = ["cloudy", "fog"].includes(kind);
     let phase;
-    if (light) phase = wet ? "rain" : grey ? "overcast" : "day";
-    else if (wet || grey) phase = "overcastNight";
+    if (light) phase = wet ? "rain" : gray ? "overcast" : "day";
+    else if (wet || gray) phase = "overcastNight";
     else phase = ms < rise && ms >= rise - H ? "dawn" : ms >= set && ms < set + H ? "dusk" : "night";
     document.body.classList.toggle("light", light);
     if (customBg()) return;                                    // a chosen color or gradient replaces the sky

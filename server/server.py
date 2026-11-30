@@ -8,7 +8,7 @@ private calendar link on the Pi:
   /admin/   Settings for the family (password protected)
 
 Data the TV reads:
-  /api/weather    Tempest better_forecast, normalised
+  /api/weather    Tempest better_forecast, normalized
   /api/calendar   Google Calendar secret iCal links, expanded
   /api/drive      Always-on drive times (Google Routes route matrix)
   /api/route      Leave-by time for one calendar event's location
@@ -830,9 +830,9 @@ class Weather:
     def fetch(self) -> dict:
         if not self.cfg.get("station_id") or not self.cfg.get("token"):
             raise UpstreamError("Add your Tempest station ID and token in Settings → Weather")
-        return self.normalise(http_json(self.url()))
+        return self.normalize(http_json(self.url()))
 
-    def normalise(self, raw: dict) -> dict:
+    def normalize(self, raw: dict) -> dict:
         status = raw.get("status") or {}
         if status.get("status_code") not in (None, 0):
             raise UpstreamError(f"Tempest: {status.get('status_message', 'error')}")
@@ -1082,14 +1082,14 @@ def decode_polyline(encoded: str) -> list[tuple[float, float]]:
     return points
 
 
-def metres(a: tuple[float, float], b: tuple[float, float]) -> float:
+def meters(a: tuple[float, float], b: tuple[float, float]) -> float:
     lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
     h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
     return 2 * 6371000 * math.asin(math.sqrt(h))
 
 
 def slow_stretches(polyline: str, intervals: list[dict]) -> dict:
-    """Length of SLOW and TRAFFIC_JAM stretches along the route, in metres."""
+    """Length of SLOW and TRAFFIC_JAM stretches along the route, in meters."""
     pts = decode_polyline(polyline) if polyline else []
     out = {"SLOW": 0.0, "TRAFFIC_JAM": 0.0}
     for iv in intervals or []:
@@ -1097,7 +1097,7 @@ def slow_stretches(polyline: str, intervals: list[dict]) -> dict:
         if speed not in out:
             continue
         s, e = iv.get("startPolylinePointIndex", 0), iv.get("endPolylinePointIndex", 0)
-        out[speed] += sum(metres(pts[i], pts[i + 1]) for i in range(s, min(e, len(pts) - 1)))
+        out[speed] += sum(meters(pts[i], pts[i + 1]) for i in range(s, min(e, len(pts) - 1)))
     return out
 
 

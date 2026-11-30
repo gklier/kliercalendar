@@ -16,7 +16,7 @@
               <li>Unplug the Pi for 10 seconds and plug it in. It reconnects and shows the dashboard within a minute.</li>
               <li>If it comes back to the same page, the Pi isn't joining the Wi-Fi. See <b>The Pi can't join the Wi-Fi</b> below.</li>
             </ol>
-            <p><b>Prevent it:</b> the newest TV software handles this by itself (it keeps retrying the Wi-Fi, reopens the dashboard when the server is back, and restarts the Pi as a last resort). See <b>Update the TV software</b> below if your TV still shows the old behaviour.</p>`,
+            <p><b>Prevent it:</b> the newest TV software handles this by itself (it keeps retrying the Wi-Fi, reopens the dashboard when the server is back, and restarts the Pi as a last resort). See <b>Update the TV software</b> below if your TV still shows the old behavior.</p>`,
         },
         {
           title: "The TV is black",

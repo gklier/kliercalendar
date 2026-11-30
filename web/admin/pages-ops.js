@@ -49,7 +49,7 @@ sudo chown -R 1000:1000 /path/to/data</code></pre>
         <li><b>Get the project onto it</b> once it has started:
 <pre><code>git clone ${esc(REPO)}.git
 cd kliercalendar</code></pre></li>
-        <li><b>Make a TV key</b> (below) and run the installer with it. It sets up the full-screen browser, the 1080p video mode and the sleep behaviour:
+        <li><b>Make a TV key</b> (below) and run the installer with it. It sets up the full-screen browser, the 1080p video mode and the sleep behavior:
 <pre><code>sudo DASHBOARD_SERVER=${esc(location.origin)} DASHBOARD_TV_KEY=&lt;the key&gt; ./pi/install-display.sh
 sudo reboot</code></pre></li>
       </ol>

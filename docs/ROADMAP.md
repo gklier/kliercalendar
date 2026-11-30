@@ -51,7 +51,7 @@ Each is a small box in the layout editor with its own settings page.
 | Passkeys or a second step for the settings login | M |
 | A **view-only role** for kids and guests (no keys, no layout), alongside the full settings | M |
 | A **change log** on the About page: who changed what, and when | S |
-| **More than one TV,** each with its own key, layout and sleep schedule | L |
+| A **sleep schedule per screen** (keys and layouts per screen are done) | M |
 | A reminder to rotate the TV key and Home Assistant token | S |
 
 ## Packaging
@@ -61,11 +61,11 @@ Each is a small box in the layout editor with its own settings page.
 - **Built-in HTTPS** with an optional certificate, so it doesn't need a separate proxy. **M**
 - **Update check** on the About page, with the changelog. **S**
 - **Export and import** the layout and look, to share a setup between two families. **S**
-- **Split `server.py`** (about 2,400 lines) into modules: sources, Home Assistant, settings, web. This is housekeeping with no visible change, but it makes everything above cheaper. **M**
+- **Split `server.py`** (about 2,550 lines) into modules: sources, Home Assistant, settings, web. This is housekeeping with no visible change, but it makes everything above cheaper. **M**
 
 ## Already done
 
-Two-week calendar with merged duplicate events, drive times with a monthly Maps budget, weather, scrolling stock bar, Home Assistant tiles, cameras, a four-camera wall and motion pop-ups, free layout editor with fullscreen, backgrounds and appearance, sleep schedules, Simple and Expert settings, backup page, off-site server with a display-only Pi.
+Calendar starting today or on Sunday, with merged duplicate events and each person's color; drive times with a monthly Maps budget; weather; scrolling stock bar; Home Assistant tiles, cameras at about two frames a second, a four-camera wall and motion pop-ups; free layout editor with fullscreen and ready-made arrangements; any number of screens, each with its own key and layout (a Pi, a Fire TV, a tablet); backgrounds and appearance; sleep schedules; Simple and Expert settings restyled as a native-feeling app; a Help page for every situation; outage recovery on the Pi (Wi-Fi retries, a network watchdog, the server's clock); a built-in Claude assistant that proposes changes and applies them after the tests pass; backup page; off-site server.
 
 ## How it was tested
 

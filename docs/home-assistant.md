@@ -17,9 +17,9 @@ Choosing what shows (renaming tiles, removing things, switching pop-ups) is avai
 |---|---|---|
 | Lock | Locked, Unlocked, Jammed (and "Unlocked 12 min" once it's been that long) | green, red, red |
 | Door, window, garage door, gate | Closed, Open (and "Open 20 min") | green, amber, red |
-| Alarm | Armed home / away / night, Off, Arming, **TRIGGERED** | green, grey, amber, red |
-| Person | Home, Away | green, grey |
-| Anything missing in Home Assistant | Unavailable | grey |
+| Alarm | Armed home / away / night, Off, Arming, **TRIGGERED** | green, gray, amber, red |
+| Person | Home, Away | green, gray |
+| Anything missing in Home Assistant | Unavailable | gray |
 
 A summary sits at the left of the strip: **All secure**, **Something is open**, or **Needs attention: Back door**. The "warn after" time (default 10 minutes, or never) is set on the Smart home page.
 

@@ -204,10 +204,10 @@
     };
   }
   function cameraImage(id) {
-    const t = Date.now() / 1000, x = 120 + 60 * Math.sin(t / 2.2), name = id.replace("camera.", "").replace(/_/g, " ");
+    const t = Date.now() / 1000, x = 120 + 60 * Math.sin(t / 2.2) + (id.length % 4) * 40;   // each camera a little different
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2B3A4F"/><stop offset="1" stop-color="#101822"/></linearGradient></defs>`
       + `<rect width="640" height="360" fill="url(#g)"/><rect x="0" y="250" width="640" height="110" fill="#1B2430"/><circle cx="${x}" cy="215" r="22" fill="#7A8CA5"/><rect x="${x - 18}" y="237" width="36" height="70" rx="12" fill="#7A8CA5"/>`
-      + `<text x="20" y="38" font-family="sans-serif" font-size="22" fill="#FFFFFF" opacity=".8">Sample picture: ${name}</text></svg>`;
+      + `</svg>`;                                   // the tile shows the camera's name itself
     return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
   }
 

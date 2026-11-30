@@ -56,7 +56,7 @@
     const MODES = [
       ["sky", "Weather sky", "Follows the time of day and the weather", "background:linear-gradient(160deg,#6FA8DC,#CFE2F6 55%,#F6CF72)"],
       ["photos", "Family photos", "A slideshow of your photos", "background:linear-gradient(135deg,#8E6B4F,#C9A27E 40%,#5E7C5B)"],
-      ["photo", "One photo", "A single favourite", "background:linear-gradient(135deg,#3D5A80,#98C1D9 60%,#EE6C4D)"],
+      ["photo", "One photo", "A single favorite", "background:linear-gradient(135deg,#3D5A80,#98C1D9 60%,#EE6C4D)"],
       ["gradient", "Gradient", "Two colors blending", "background:linear-gradient(160deg,#0F2027,#2C5364)"],
       ["color", "Solid color", "One flat color", "background:#14281D"],
     ];

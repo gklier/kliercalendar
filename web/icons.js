@@ -32,7 +32,7 @@
     const d = r * 0.78;
     const ang = -Math.PI / 4;
     const dx = Math.cos(ang), dy = Math.sin(ang);
-    // Distance along the centre line to the chord shared by both circles
+    // Distance along the center line to the chord shared by both circles
     const a = (d * d + r * r - r2 * r2) / (2 * d);
     const h = Math.sqrt(Math.max(r * r - a * a, 0));
     const mx = cx + a * dx, my = cy + a * dy;
@@ -75,7 +75,7 @@
       `<path class="wsd" d="M5 16h9" fill="none" stroke="${C.cloudDim}" stroke-width="2.4" stroke-linecap="round"/>`;
   }
 
-  /** Normalise any Tempest icon name (or our own) into a kind + day/night. */
+  /** Normalize any Tempest icon name (or our own) into a kind + day/night. */
   function classify(name) {
     const n = String(name || "").toLowerCase();
     const night = n.includes("night");

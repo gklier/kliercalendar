@@ -28,7 +28,7 @@ if [[ -z "$out" ]]; then
 elif [[ "$what" == off ]]; then
   wlr-randr --output "$out" --off && echo "HDMI output $out turned off"
 else
-  # Coming back on, the TV may offer its own favourite (often 4K at 30 Hz): ask for ours
+  # Coming back on, the TV may offer its own favorite (often 4K at 30 Hz): ask for ours
   args=(--output "$out" --on)
   [[ -n "$SCREEN_MODE" ]] && args+=(--mode "${SCREEN_MODE}Hz")
   wlr-randr "${args[@]}" && echo "HDMI output $out on${SCREEN_MODE:+ at $SCREEN_MODE}"
