@@ -156,6 +156,9 @@ DEFAULT_CONFIG: dict = {
     "drive": {
         "api_key": "", "units": "mi", "refresh_seconds": 600, "monthly_limit": 900,
         "active_hours": ["06:00", "22:00"], "leave_buffer_minutes": 5, "places": [],
+        # Addresses Google can't find: when a calendar location contains "match", route to "use" instead
+        # (a better address, or map coordinates "35.81, -79.10")
+        "fixes": [],
     },
     "display": {
         "timeFormat": "12h", "perf": "auto", "shareOnNetwork": False,
@@ -578,6 +581,23 @@ def _apply_settings(current: dict, patch: dict) -> dict:
             if not isinstance(ah, list) or len(ah) != 2:
                 raise ValueError("Active hours need a start and an end")
             c["drive"]["active_hours"] = [_hhmm(ah[0], "Active hours start"), _hhmm(ah[1], "Active hours end")]
+        if "fixes" in d:
+            fixes = d["fixes"]
+            if not isinstance(fixes, list) or len(fixes) > 50:
+                raise ValueError("Up to 50 address fixes")
+            out = []
+            for i, f in enumerate(fixes, 1):
+                if not isinstance(f, dict):
+                    raise ValueError("Each address fix needs what the calendar says and what to use instead")
+                match, use = _str(f.get("match", ""), f"Fix {i}: what the calendar says", 300), _str(f.get("use", ""), f"Fix {i}: use instead", 300)
+                if not match and not use:
+                    continue
+                if not match or not use:
+                    raise ValueError(f"Fix {i} needs both what the calendar says and what to use instead")
+                if COORDS.fullmatch(use.strip()) and not coords(use):
+                    raise ValueError(f"Fix {i}: map coordinates look like 35.81, -79.10")
+                out.append({"match": match, "use": use})
+            c["drive"]["fixes"] = out
         if "places" in d:
             places = d["places"]
             if not isinstance(places, list) or len(places) > 4:
@@ -1158,6 +1178,25 @@ class MapsBudget:
                     "todayAllowance": round(self.allowance(), 1), "month": self.s["month"]}
 
 
+COORDS = re.compile(r"\s*(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*")
+# What Google's geocoding calls a real address; anything vaguer (a town, a ZIP code, a state) is only a guess
+PRECISE_TYPES = {"street_address", "premise", "subpremise", "establishment", "point_of_interest", "plus_code", "intersection"}
+
+
+def coords(text: str) -> tuple[float, float] | None:
+    """Map coordinates written as "35.8123, -79.1034", or None."""
+    m = COORDS.fullmatch(text or "")
+    if not m:
+        return None
+    lat, lng = float(m.group(1)), float(m.group(2))
+    return (lat, lng) if -90 <= lat <= 90 and -180 <= lng <= 180 else None
+
+
+def waypoint(place: str) -> dict:
+    ll = coords(place)
+    return {"location": {"latLng": {"latitude": ll[0], "longitude": ll[1]}}} if ll else {"address": place}
+
+
 class Drive:
     def __init__(self, cfg: dict, origin: str, tz: ZoneInfo, budget: MapsBudget | None = None):
         self.cfg = cfg
@@ -1230,11 +1269,21 @@ class Drive:
             })
         return {"places": out, "updated": int(time.time())}
 
+    def fix_for(self, destination: str) -> str | None:
+        """The replacement the family saved for an address Google can't find, if one matches."""
+        low = destination.lower()
+        for f in self.cfg.get("fixes") or []:
+            if f.get("match") and f["match"].lower() in low:
+                return f.get("use") or None
+        return None
+
     def route(self, destination: str, arrive: dt.datetime | None) -> dict:
-        """One trip with traffic detail, for the leave-by card."""
+        """One trip with traffic detail, for the leave-by card. If Google can only place the address in a town
+        (it doesn't know the street), the answer says so instead of passing off a guess as the drive time."""
         self._check()
+        fixed = self.fix_for(destination)
         body = {
-            "origin": {"address": self.origin}, "destination": {"address": destination},
+            "origin": waypoint(self.origin), "destination": waypoint(fixed or destination),
             "travelMode": "DRIVE", "routingPreference": "TRAFFIC_AWARE",
             "extraComputations": ["TRAFFIC_ON_POLYLINE"],
         }
@@ -1248,7 +1297,7 @@ class Drive:
         res = http_json(self.cfg.get("routes_url", ROUTES_URL), data=json.dumps(body).encode(), headers={
             "Content-Type": "application/json", "X-Goog-Api-Key": self.cfg["api_key"],
             "X-Goog-FieldMask": "routes.duration,routes.staticDuration,routes.distanceMeters,routes.description,"
-                                "routes.polyline.encodedPolyline,routes.travelAdvisory.speedReadingIntervals",
+                                "routes.polyline.encodedPolyline,routes.travelAdvisory.speedReadingIntervals,geocodingResults",
         })
         if google_error(res):
             raise UpstreamError(f"Google Maps: {google_error(res)}")
@@ -1272,6 +1321,13 @@ class Drive:
             "bufferMinutes": int(self.cfg.get("leave_buffer_minutes", 5)),
             "checked": int(time.time()),
         }
+        if fixed:
+            out["fixed"] = True
+        dest_geo = ((res or {}).get("geocodingResults") or {}).get("destination") or {}
+        if dest_geo and not coords(fixed or destination):
+            types = set(dest_geo.get("type") or [])
+            if dest_geo.get("partialMatch") or not (types & PRECISE_TYPES):
+                out["approximate"] = True                     # only a town or area: the real place may be far off
         if arrive:
             out["leaveBy"] = (arrive - dt.timedelta(minutes=out["minutes"] + out["bufferMinutes"])).isoformat()
         return out
@@ -1749,6 +1805,7 @@ class App:
         self.sleep_override: dict | None = None   # manual "sleep now" / "wake now"; not saved, so a restart clears it
         self.routes: dict[str, tuple[float, dict]] = {}
         self.route_lock = threading.Lock()
+        self.unfound: dict[str, float] = {}        # calendar addresses Google could only place in a town, for Settings
         self.build()
 
     @property
@@ -1848,7 +1905,8 @@ class App:
                 raise ValueError("arrive must be an ISO time") from None
             if arrive.tzinfo is None:
                 arrive = arrive.replace(tzinfo=self.tz)
-        key = f"{destination}|{arrive_iso or ''}"
+        fixes = json.dumps(self.config["drive"].get("fixes") or [], sort_keys=True)
+        key = f"{destination}|{arrive_iso or ''}|{hashlib.sha1(fixes.encode()).hexdigest()[:8]}"   # a new fix asks again
         # Traffic matters most close to leaving: check every 5 min within 2 hours, else every 20
         soon = arrive is None or arrive - dt.datetime.now(self.tz) < dt.timedelta(hours=2)
         ttl = 300 if soon else 1200
@@ -1865,6 +1923,11 @@ class App:
         with self.route_lock:
             self.routes = {k: v for k, v in self.routes.items() if time.time() - v[0] < 6 * 3600}
             self.routes[key] = (time.time(), result)
+            if result.get("approximate"):
+                self.unfound[destination] = time.time()
+            else:
+                self.unfound.pop(destination, None)
+            self.unfound = dict(sorted(self.unfound.items(), key=lambda kv: -kv[1])[:20])
         return result
 
     # --- Google account calendars
@@ -2064,6 +2127,7 @@ class App:
             "info": self.info(),
             "photos": len(self.photos()),
             "maps": self.maps_budget.status(),
+            "unfoundAddresses": list(self.unfound),
             "version": self.store.version,
         }
 

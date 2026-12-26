@@ -507,6 +507,13 @@
 
   // ---------- Drive times ----------
 
+  function fixRow(f) {
+    return `<div class="fix">
+      <input type="text" class="fmatch" value="${esc(f.match)}" placeholder="The calendar says, e.g. 12 Example Ct" aria-label="What the calendar says" maxlength="300">
+      <input type="text" class="fuse" value="${esc(f.use)}" placeholder="Use instead: address or 35.81, -79.10" aria-label="Use instead" maxlength="300">
+      <button type="button" class="danger remove">Remove</button></div>`;
+  }
+
   function placeRow(p, i) {
     return `<div class="place">
       <input type="text" class="pname" value="${esc(p.name)}" placeholder="Name" aria-label="Place ${i + 1} name" maxlength="40">
@@ -532,6 +539,12 @@
         <h2>Always on the TV</h2>
         <div class="group" id="places">${d.places.map(placeRow).join("")}</div>
         <p class="hint"><button type="button" class="quiet" id="add-place">Add a place</button> Up to four fit. A name of a business works if it's the only one nearby; a street address is safer.</p>
+
+        <h2>Addresses Google can't find</h2>
+        <p class="hint" style="margin-top:0">Some calendar addresses (often new streets) aren't in Google's map, and the drive time would be a guess to the middle of the town. Tell the dashboard where they really are once, and every event there uses it.</p>
+        <div id="unfound"></div>
+        <div class="group" id="fixes">${(d.fixes || []).map(fixRow).join("")}</div>
+        <p class="hint"><button type="button" class="quiet" id="add-fix">Add an address fix</button> For "Use instead", a fuller address works, or map coordinates: in Google Maps, press and hold the exact spot and copy the two numbers, such as <code>35.8123, -79.1034</code>.</p>
 
         <h2>Leaving on time</h2>
         <div class="group">
@@ -566,6 +579,21 @@
         <p class="test-result" id="drive-out"></p>
       </form>`;
 
+    const fixes = $("#fixes");
+    const addFix = (f) => { fixes.insertAdjacentHTML("beforeend", fixRow(f || { match: "", use: "" })); $(".fmatch", fixes.lastElementChild).focus(); };
+    $("#add-fix").onclick = () => addFix();
+    fixes.addEventListener("click", (e) => { if (e.target.classList.contains("remove")) e.target.closest(".fix").remove(); });
+    const unfound = (status.unfoundAddresses || []).filter((a) => !(d.fixes || []).some((f) => a.toLowerCase().includes(f.match.toLowerCase())));
+    if (unfound.length) {
+      $("#unfound").innerHTML = `<div class="notice warn"><b>Recently not found:</b><ul>${unfound.map((a, i) => `<li>${esc(a)} <button type="button" class="quiet" data-fix="${i}">Fix this one</button></li>`).join("")}</ul></div>`;
+      $("#unfound").onclick = (e) => {
+        const i = e.target.dataset && e.target.dataset.fix;
+        if (i == null) return;
+        addFix({ match: unfound[+i].split(",")[0].trim(), use: "" });      // the street part matches however the calendar spells the town
+        toast("Paste the real address or map coordinates, then save.");
+      };
+    }
+
     const list = $("#places");
     $("#add-place").onclick = () => {
       if ($$(".place", list).length >= 4) return toast("Four places fit on the TV. Remove one first.");
@@ -582,6 +610,8 @@
           active_hours: [$("#ah-start").value, $("#ah-end").value],
           places: $$(".place", list).map((r) => ({ name: $(".pname", r).value.trim(), address: $(".addr", r).value.trim(), icon: $(".icon", r).value }))
             .filter((p) => p.name || p.address),
+          fixes: $$(".fix", fixes).map((r) => ({ match: $(".fmatch", r).value.trim(), use: $(".fuse", r).value.trim() }))
+            .filter((f) => f.match || f.use),
         },
       };
       if ($("#key").value.trim()) out.drive.api_key = $("#key").value.trim();

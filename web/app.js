@@ -448,6 +448,11 @@
     const late = leaveBy && leaveBy <= now;
     const delay = Math.max(d.minutes - (d.typicalMinutes || d.minutes), 0);
     let traffic = { dot: "var(--green)", text: "Traffic is light" };
+    if (d.approximate) {                                   // Google only knew the town, not the street
+      return `<div class="leave approx"><div class="leave-info" style="grid-column:1/-1">
+        <div><strong>About ${fmtDuration(d.minutes)}</strong>, a guess: Google can't find this address.</div>
+        <div class="traffic" style="--dot:var(--yellow)">Fix it once in Settings → Drive times</div></div></div>`;
+    }
     if (d.jam > 0) traffic = { dot: "var(--red)", text: `Stopped traffic for ${d.jam} ${d.unit}${delay ? `, +${delay} min` : ""}` };
     else if (d.slow > 0) traffic = { dot: "var(--yellow)", text: `Slow for ${d.slow} ${d.unit}${delay ? `, +${delay} min` : ""}` };
     else if (delay >= 2) traffic = { dot: "var(--yellow)", text: `+${delay} min from traffic` };
@@ -515,6 +520,7 @@
     const r = ev.location && state.routes[routeKey(ev)];
     const d = r && r.data;
     if (!d || d.status !== "ok" || !d.leaveBy) return "";
+    if (d.approximate) return `<div class="lv"><b>Address?</b><span class="traffic" style="--dot:var(--yellow)">not found</span></div>`;
     const leave = new Date(d.leaveBy);
     const late = leave <= now;
     const delay = Math.max(d.minutes - (d.typicalMinutes || d.minutes), 0);

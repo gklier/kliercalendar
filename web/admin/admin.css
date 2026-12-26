@@ -474,3 +474,9 @@ details.help summary:focus-visible { outline: 2px solid var(--accent, #0A84FF); 
 pre.diff { max-height: 50vh; font-size: 12px; line-height: 1.45; white-space: pre; }
 pre.diff ins { text-decoration: none; color: var(--good); background: var(--good-soft); }
 pre.diff del { text-decoration: none; color: var(--bad); background: var(--bad-soft); }
+
+/* Address fixes on the Drive times page */
+.fix { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; padding: 10px 16px; border-top: 0.5px solid var(--line); align-items: center; }
+.fix:first-child { border-top: 0; }
+#fixes:empty { display: none; }
+@media (max-width: 640px) { .fix { grid-template-columns: 1fr; } }

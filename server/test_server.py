@@ -235,7 +235,10 @@ class Upstream(BaseHTTPRequestHandler):
                      "travelAdvisory": {"speedReadingIntervals": [
                          {"endPolylinePointIndex": 1, "speed": "NORMAL"},
                          {"startPolylinePointIndex": 1, "endPolylinePointIndex": 2, "speed": "TRAFFIC_JAM"}]}}
-            return self._reply(200, json.dumps({"routes": [route]}).encode())
+            dest = body.get("destination") or {}
+            vague = "Nowhere" in str(dest.get("address", ""))      # a street Google doesn't know: it can only place the town
+            geo = {"destination": {"type": ["locality", "political"], "partialMatch": True} if vague else {"type": ["street_address"]}}
+            return self._reply(200, json.dumps({"routes": [route], "geocodingResults": geo}).encode())
         self._reply(404, b"{}")
 
 
@@ -401,6 +404,26 @@ class DashboardTest(unittest.TestCase):
         s, r = c.call("/api/route?to=Disneyland")
         self.assertEqual(s, 403)
         self.assertEqual(c.call("/api/route?to=https%3A%2F%2Fzoom.us%2Fj%2F1")[1]["status"], "no_route")
+
+    def test_route_to_an_address_google_cannot_find(self):
+        before = server.copy.deepcopy(self.app.config)
+        try:
+            r = self.app.drive.route("12 Nowhere Ct, Townsville", None)
+            self.assertTrue(r.get("approximate"))                              # only the town matched: say it's a guess
+            self.assertNotIn("approximate", self.app.drive.route("1 Real St, Townsville", None))
+            # A saved fix with map coordinates replaces it, and the route goes to that exact spot
+            self.app.save(server.apply_settings(self.app.config, {"drive": {"fixes": [{"match": "12 nowhere ct", "use": "35.8123, -79.1034"}]}}))
+            r = self.app.drive.route("12 Nowhere Ct, Townsville, NC, USA", None)
+            sent = [p for p in Upstream.posts if p[0] == "/routes"][-1][2]
+            self.assertEqual(sent["destination"], {"location": {"latLng": {"latitude": 35.8123, "longitude": -79.1034}}})
+            self.assertTrue(r.get("fixed"))
+            self.assertNotIn("approximate", r)
+            # Or a better address
+            self.app.save(server.apply_settings(self.app.config, {"drive": {"fixes": [{"match": "Nowhere Ct", "use": "12 Real Ct, Othertown"}]}}))
+            self.app.drive.route("12 Nowhere Ct, Townsville", None)
+            self.assertEqual([p for p in Upstream.posts if p[0] == "/routes"][-1][2]["destination"], {"address": "12 Real Ct, Othertown"})
+        finally:
+            self.app.save(before)
 
     def test_maps_limit_keeps_last_answer(self):
         c = Client(self.base)
@@ -1161,6 +1184,15 @@ class SettingsValidationTest(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             server.apply_settings(self.base, patch)
         self.assertIn(words, str(ctx.exception))
+
+    def test_address_fixes(self):
+        self.bad({"drive": {"fixes": [{"match": "12 Elm", "use": ""}]}}, "needs both")
+        self.bad({"drive": {"fixes": [{"match": "12 Elm", "use": "95.5, -79.1"}]}}, "coordinates")
+        self.bad({"drive": {"fixes": "12 Elm"}}, "50 address fixes")
+        c = server.apply_settings(self.base, {"drive": {"fixes": [{"match": "12 Elm", "use": "35.8, -79.1"}, {"match": "", "use": ""}]}})
+        self.assertEqual(c["drive"]["fixes"], [{"match": "12 Elm", "use": "35.8, -79.1"}])   # empty rows are dropped
+        self.assertEqual(server.coords(" 35.8123 , -79.1034 "), (35.8123, -79.1034))
+        self.assertIsNone(server.coords("58 Main St, Raleigh"))
 
     def test_calendar_first_day(self):
         self.assertEqual(self.base["display"]["calStart"], "today")
