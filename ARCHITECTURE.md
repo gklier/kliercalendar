@@ -70,6 +70,7 @@ Standard-library `ThreadingHTTPServer`; the packages are `icalendar`, `recurring
 | `Sessions` | Settings sign-in sessions and the failed-attempt lockout |
 | `App` | Wires it together; owns the TV keys (one per screen, each with an optional layout of its own), the sleep override, the backup, the stock search, and the bridge to the optional assistant |
 | `make_handler()` | Routing: static files, `/api/*`, `/admin/api/*`, `/healthz`, `/api/tv/pair` |
+| `RemoteHub`, `RateLimit` | The phone remote: per-screen queues for each open server-sent-events stream, a 5-second hold for a screen that is reconnecting, and 10 actions a second per screen and per phone |
 | `DashboardHTTPServer` | The threaded server with a 128-connection queue, since several screens poll it every couple of seconds |
 
 ### Who may call what
@@ -97,11 +98,14 @@ Every state-changing call also needs the header `X-Dashboard: 1`, which another 
 | `POST /admin/api/settings` | A settings patch (validated by `apply_settings`) |
 | `GET /admin/api/status` · `settings` · `stocks/search` · `ha/entities` · `backup` | Admin-only reads |
 | `POST /admin/api/screen/sleep` · `screen/reload` · `tv/key` · `tv/revoke` · `tv/layout` · `calendar/refresh` | Admin-only actions |
+| `GET /api/remote/info?s=&c=` · `POST /api/remote` | The phone remote: screen, page and camera names, and actions (`next`, `prev`, `page:<id>`, `camera:<id>`, `back`, `wake`). No sign-in; the day's code (HMAC of the screen and the date) and a home-network address instead |
+| `GET /api/remote/screens` · `POST /api/remote/control` | The tablet companion (a keyed screen): the other screens with their pages, and actions for one of them (same checks as the phone remote, home network only) |
+| `GET /api/remote/stream` · `POST /api/remote/state` | A screen's server-sent-events stream of remote actions (12-second keep-alive), and the page it is on |
 | `GET /admin/api/assistant/state` · `diff` · `patch`; `POST …/ask` · `cancel` · `discard` · `apply` · `new` · `sync` | The optional assistant, passed through with its shared key; Apply hands the tested commit to the host's build helper |
 
 ### Settings (`config.json`)
 
-Top-level keys: `timezone`, `home`, `tempest`, `calendar` (account and calendars), `drive` (key, places, monthly limit), `stocks`, `display` (look, background, dimming, `calStart`: today or Sunday), `photos`, `screen` (what the TV shows), `schedule` (sleep rules), `layout` (widget boxes, or `null` for the built-in arrangement), `ha` (Home Assistant: address, token, chosen tiles and cameras, pop-up settings), `tv` (`devices`: each screen's name, key hash and optional layout) and `admin` (the password hash). `DEFAULT_CONFIG` in `server.py` is the reference.
+Top-level keys: `timezone`, `home`, `tempest`, `calendar` (account and calendars), `drive` (key, places, monthly limit), `stocks`, `display` (look, background, dimming, `calStart`: today or Sunday), `photos`, `screen` (what the TV shows), `schedule` (sleep rules), `layout` (widget boxes, or `null` for the built-in arrangement), `ha` (Home Assistant: address, token, chosen tiles and cameras, pop-up settings), `tv` (`devices`: each screen's name, key hash, optional layout, own pages and remote options), `pages` (the Calendar, Cameras, Photos and Stocks pages: layout or `null` for the ready-made one, and shown or not), `remote` (the code secret, QR, rotation, back-to-first-page, the address phones use) and `admin` (the password hash). `DEFAULT_CONFIG` in `server.py` is the reference.
 
 ## The TV page (`web/app.js`)
 

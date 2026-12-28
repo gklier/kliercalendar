@@ -16,11 +16,16 @@ These make the dashboard something nobody has to think about.
 | **Battery backup guidance and a hardware watchdog** for the Pi. | The network watchdog covers a lost router; a hardware watchdog would also cover a frozen Pi. | S |
 | **Nightly browser restart on the Pi** and a read-only system partition. | Chromium slowly grows; SD cards wear out. Both fixes are well known. | S |
 
+## Next projects
+
+- **Sports page:** scores and schedules for chosen teams, a full-screen scoreboard while a game is on, and a scores ticker. Needs a scores feed and the family's teams. **M**
+- **News page:** headlines from chosen feeds. Needs the family's sources. **M**
+
 ## The screen itself
 
 | Idea | Why | Effort |
 |---|---|---|
-| **Rotating pages.** Calendar, then cameras, then photos, each for a set time, or switched by an event such as the doorbell. | One screen can only hold so much. | M |
+| **Pages switched by an event,** such as the doorbell opening the Cameras page. (Pages, rotation and the phone remote are done.) | The remote and the timer cover most of it; events would finish it. | S |
 | **Wake on presence.** Use a Home Assistant motion or occupancy sensor to wake the TV, and let it sleep when the room is empty. | Better than fixed sleep hours. | M |
 | **Photo frame mode** when nothing needs attention, with the day's next event in a corner. | Makes the screen pleasant, not just useful. | M |
 | **Ambient dimming** from a light sensor, not just a clock. | | S |
