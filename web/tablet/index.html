@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="color-scheme" content="dark">
+  <title>Family Dashboard</title>
+  <link rel="icon" href="/admin/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/admin/icon-180.png">
+  <link rel="stylesheet" href="/tablet/tablet.css">
+</head>
+<body>
+  <main class="glance" id="glance">
+    <header class="top">
+      <div class="clock"><div class="time" id="time"></div><div class="date" id="date"></div></div>
+      <div class="weather" id="weather"></div>
+    </header>
+    <section class="card events" id="events" aria-label="Coming up"></section>
+    <p class="status" id="status" role="status"></p>
+  </main>
+
+  <nav class="bar" aria-label="More">
+    <button type="button" data-open="tvs">TVs</button>
+    <button type="button" data-open="cams">Cameras</button>
+    <button type="button" data-open="today">Today</button>
+  </nav>
+
+  <section class="panel" id="panel-tvs" hidden aria-label="TVs">
+    <header><h2>TVs</h2><button type="button" class="close" data-close>Close</button></header>
+    <div id="tvs"></div>
+  </section>
+  <section class="panel" id="panel-cams" hidden aria-label="Cameras">
+    <header><h2>Cameras</h2><button type="button" class="close" data-close>Close</button></header>
+    <div class="camgrid" id="cams"></div>
+  </section>
+  <section class="panel" id="panel-today" hidden aria-label="Today">
+    <header><h2>Today and tomorrow</h2><button type="button" class="close" data-close>Close</button></header>
+    <div id="agenda"></div>
+  </section>
+  <div class="bigcam" id="bigcam" hidden><img alt=""><div class="name"></div><button type="button" class="close" data-closecam>Close</button></div>
+
+  <div class="night" id="night" hidden><div class="time" id="night-time"></div><div class="date" id="night-date"></div><p>Tap to wake</p></div>
+
+  <script src="/icons.js"></script>
+  <script src="/tablet/tablet.js"></script>
+</body>
+</html>

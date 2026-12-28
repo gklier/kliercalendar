@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>TV remote</title>
+  <link rel="icon" href="/admin/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/remote/remote.css">
+</head>
+<body>
+  <main class="remote" id="remote">
+    <header class="top">
+      <h1 id="screen">TV remote</h1>
+      <p class="sub" id="status" role="status">Connecting…</p>
+    </header>
+
+    <section class="pad" id="pad" aria-label="Pages">
+      <button type="button" class="arrow" id="prev" aria-label="Previous page">‹</button>
+      <div class="now">
+        <div class="page-name" id="page-name">Home</div>
+        <div class="dots" id="dots" aria-hidden="true"></div>
+        <div class="hint">Swipe here, or tap the arrows</div>
+      </div>
+      <button type="button" class="arrow" id="next" aria-label="Next page">›</button>
+    </section>
+
+    <h2>Pages</h2>
+    <div class="tiles" id="pages"></div>
+
+    <section id="cam-section" hidden>
+      <h2>Cameras</h2>
+      <p class="sub">Tap one to show it full screen on the TV.</p>
+      <div class="tiles" id="cameras"></div>
+    </section>
+
+    <div class="actions">
+      <button type="button" class="wide" id="back">Back</button>
+      <button type="button" class="wide primary" id="wake" hidden>Wake the screen</button>
+    </div>
+  </main>
+  <script src="/remote/remote.js"></script>
+</body>
+</html>

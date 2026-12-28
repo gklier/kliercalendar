@@ -304,6 +304,10 @@ class Handler(BaseHTTPRequestHandler):
             if not signed_in():
                 return self._json(409, {"error": "Claude isn't signed in yet. See the sign-in steps on this page."})
             add("user", text, who=str(data.get("who") or "")[:40])
+            with lock:                                   # busy from this moment, not from when the thread gets going
+                d = load()
+                d["busy"], d["error"] = True, ""
+                save(d)
             t = threading.Thread(target=ask, args=(text,), daemon=True)
             run["thread"] = t
             t.start()

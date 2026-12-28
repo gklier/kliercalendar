@@ -5,7 +5,7 @@
 
   const SCENARIOS = [
     {
-      group: "The TV (the Raspberry Pi)",
+      group: "The TV (the Raspberry Pi; a Fire TV or tablet is the same idea)",
       items: [
         {
           title: "The TV shows a dinosaur or \"No internet\"",
@@ -22,7 +22,7 @@
           title: "The TV is black",
           first: "Check <a href=\"#schedule\">Schedule</a>: is it supposed to be asleep?",
           body: `<ol>
-              <li>A schedule or a manual <i>Sleep the screen</i> may be running. Choose <b>Wake</b> on the Schedule page.</li>
+              <li>A schedule or a manual <i>Sleep the screen</i> may be running. Choose <b>Keep it awake</b> (or <b>Back to the schedule</b>) on the Schedule page.</li>
               <li>Check the TV's input is the one the Pi is plugged into, and that it's on.</li>
               <li>Press the TV remote's power button once. Some TVs turn off when the Pi goes to sleep.</li>
               <li>If the Pi's green light isn't blinking at all, it has no power: check its cable and plug.</li>
@@ -34,7 +34,7 @@
           first: "Check that the dashboard server is running (the next section).",
           body: `<p>The Pi is on the network but the dashboard server isn't answering. The TV will show the dashboard by itself as soon as the server is back; you don't need to touch the Pi.</p>
             <ol>
-              <li>Open this settings page from another device. If it loads, the server is fine, and the Pi may have the wrong address or a stopped TV key (see <b>A screen stopped working after I made a new key</b>).</li>
+              <li>Open this settings page from another device. If it loads, the server is fine, and the Pi may have the wrong address or a stopped TV key (see <b>A screen stopped working after I made or stopped a key</b>).</li>
               <li>If it doesn't load, see <b>The dashboard server is down</b>.</li>
             </ol>`,
         },
@@ -60,7 +60,7 @@
           title: "The time on the TV is wrong after an outage",
           first: "Wait a minute. The TV takes the time from the server.",
           body: `<p>A Pi has no clock that keeps time while it's unplugged, and it normally learns the time from the internet. After a power cut with no internet it would think it's still the moment it was switched off. The dashboard page asks the server for the time instead, and corrects itself within a minute of starting.</p>
-            <p>If it's still wrong after that, the <i>server's</i> time is wrong. Check the server's clock and time zone in <a href="#about">How it works</a>, and the household time zone in <a href="#schedule">Schedule</a>.</p>`,
+            <p>If it's still wrong after that, the <i>server's</i> time is wrong. Check the server's clock and time zone in <a href="#about">How it works</a>, and the household time zone under <a href="#look">Look</a> → Technical.</p>`,
         },
       ],
     },
@@ -136,6 +136,39 @@
       group: "More screens, cameras and sources",
       items: [
         {
+          title: "Set up a tablet",
+          first: "Make a TV key for it under On the TV, and open the tablet address from the pop-up.",
+          body: `<p>An old iPad or Android tablet makes a good companion: the time, weather and what's next at a glance, plus buttons for the TVs, a camera grid and the day's agenda.</p>
+            <ol>
+              <li>Open <a href="#tv">On the TV</a> (Expert settings on), name the screen (for example "Kitchen tablet") and press <b>Make a TV key</b>.</li>
+              <li>On the tablet, open the <b>A tablet (the companion)</b> address from the pop-up. Keep it on the home Wi-Fi.</li>
+              <li>Add it to the home screen for full screen: on an iPad, Share → Add to Home Screen; on Android, the browser menu → Add to Home screen. Open it from that icon.</li>
+              <li>Keep it awake: plug it in, and set the screen to never lock (iPad: Settings → Display &amp; Brightness → Auto-Lock → Never; Android: Developer options → Stay awake while charging, or Display → Screen timeout).</li>
+            </ol>
+            <p>At night (your Schedule) it dims to a large clock; tap it to wake it for a minute.</p>`,
+        },
+        {
+          title: "Use your phone as a remote",
+          first: "Scan the small code in the corner of the TV with your phone's camera.",
+          body: `<p>The code opens a remote for that screen. Your phone must be on the home Wi-Fi. From the remote you can:</p>
+            <ul>
+              <li>swipe or tap the arrows to change the TV's page (Home, Calendar, Weather, Cameras, Photos, Stocks);</li>
+              <li>tap a camera to show it full screen on the TV, and <b>Back</b> to close it;</li>
+              <li><b>Wake the screen</b> when it's asleep, for 30 minutes.</li>
+            </ul>
+            <p>The screen goes back to its first page by itself after a couple of minutes. Change that, or rotate the pages on a timer, under <a href="#tv">On the TV → Phone remote</a>. Pages are arranged under <a href="#layout">Layout</a>.</p>`,
+        },
+        {
+          title: "The remote says the code has changed",
+          first: "Scan the code on the TV again.",
+          body: `<p>For safety the code changes every day (a code scanned in the evening works until 3 a.m.), and <b>New remote codes</b> on the On the TV page changes it at once. A phone that isn't on the home Wi-Fi is turned away with its own message: connect to the Wi-Fi and try again.</p>`,
+        },
+        {
+          title: "Photos from the NAS",
+          first: "Check the photo folder under Look, and that the server can see the NAS.",
+          body: `<p>The Photos page and the photo background read the folder set under <a href="#look">Look → Photo folder</a>, including its subfolders, in a shuffled order. When the folder is a share on the NAS, the server has to have that share connected: if the NAS was off when the server started, restart the dashboard's stack once the NAS is back. JPEG, PNG and WebP photos are shown; other files are skipped.</p>`,
+        },
+        {
           title: "A screen stopped working after I made or stopped a key",
           first: "Make a fresh key for that screen under On the TV.",
           body: `<p>Each screen has its own key. <b>Stop this key</b> signs that one screen out and no others. To bring it back, open <a href="#tv">On the TV</a> (Expert settings on), <b>Make a TV key</b> for it, and open the address the pop-up gives you on that screen. Keys are shown once, so copy them from the pop-up before pressing Done.</p>`,
@@ -173,7 +206,7 @@
         {
           title: "The text looks wrong on one screen",
           first: "Open Layout, pick that screen and choose a ready-made arrangement.",
-          body: `<p>Each screen can have its own layout. Choose the screen under <b>Editing the layout for</b>, then use <b>Start from a ready-made arrangement</b>. To make it follow the shared layout again, press <b>Use the shared layout again</b>.</p>`,
+          body: `<p>Each screen can have its own layout. Choose it under <b>Screen</b>, then use <b>Start from a ready-made arrangement</b>. To make it follow the shared layout again, press <b>Use the shared layout again</b>.</p>`,
         },
       ],
     },
@@ -184,7 +217,7 @@
       <div class="group helplist">${items.map((it) => `<details class="help"><summary><span>${it.title}</span><small>Do this first: ${it.first}</small></summary><div class="helpbody">${it.body}</div></details>`).join("")}</div>`;
     page.innerHTML = `<div class="prose">
       <h1>Help</h1>
-      <p class="lede">What to do when something goes wrong. Open a heading for the steps. If you're not sure where to start, the answer is almost always: <b>unplug the Pi for 10 seconds and plug it back in</b>.</p>
+      <p class="lede">What to do when something goes wrong. Open a heading for the steps. If you're not sure where to start, the answer is almost always: <b>unplug the TV's Raspberry Pi (or Fire TV) for 10 seconds and plug it back in</b>.</p>
       ${SCENARIOS.map(sec).join("")}
       <p class="hint" style="margin-left:0">Something not covered here? <a href="#about">How it works</a> explains how the pieces fit together.</p>
     </div>`;

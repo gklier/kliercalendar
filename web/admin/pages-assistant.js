@@ -104,7 +104,6 @@
           const r = await api("assistant/patch");
           const url = URL.createObjectURL(new Blob([r.patch || ""], { type: "text/plain" }));
           const link = Object.assign(document.createElement("a"), { href: url, download: "assistant-changes.patch" });
-          link.setAttribute("download", "assistant-changes.patch");
           document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
         } catch (err) { toast(err.message); }
       };

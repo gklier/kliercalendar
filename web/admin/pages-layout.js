@@ -5,7 +5,8 @@
   "use strict";
   const FD = (window.FD = window.FD || { pages: {} });
   const W = 1920, H = 1080, STEP = 10, MIN_W = 80, MIN_H = 40;
-  const NAMES = { clock: "Clock", weather: "Weather", drive: "Drive times", calendar: "Calendar", focus: "Today panel", ticker: "Stock bar", home: "Home status", camera: "Camera", camwall: "4-camera wall" };
+  const NAMES = { clock: "Clock", weather: "Weather", drive: "Drive times", calendar: "Calendar", focus: "Today panel", ticker: "Stock bar", home: "Home status", camera: "Camera", camwall: "4-camera wall", markets: "Stock tiles", remote: "Remote QR code" };
+  const PAGE_LIST = [["home", "Home"], ["calendar", "Calendar"], ["weather", "Weather"], ["cameras", "Cameras"], ["photos", "Photos"], ["stocks", "Stocks"]];
   const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
   const snap = (n) => Math.round(n / STEP) * STEP;
 
@@ -23,7 +24,31 @@
       { type: "home", x: 32, y: 214, w: 1422, h: 64, visible: false, scale: "auto" },
       { type: "camera", x: 1478, y: 654, w: 410, h: 326, visible: false, scale: "auto", options: { camera: "" } },
       { type: "camwall", x: 1478, y: 614, w: 410, h: 366, visible: false, scale: "auto", options: { cameras: [] } },
+      { type: "markets", x: 32, y: 214, w: 1422, h: 766, visible: false, scale: 1 },
+      // The phone remote's QR code: shown unless a page hides it
+      { type: "remote", x: 1824, y: 984, w: 84, h: 84, visible: true, scale: "auto" },
     ];
+  }
+
+  // Where a QR code covers the least: tries the corners and the middle of each edge, and counts what it would hide,
+  // weighted by how much that matters (the end of the scrolling ticker or a camera corner is cheap; the calendar isn't)
+  function qrSpot(widgets, size) {
+    const m = 12;
+    const weight = { calendar: 3, focus: 3, home: 2, clock: 2, weather: 2, drive: 2, markets: 1.5, camera: 0.6, camwall: 0.6, ticker: 0.3 };
+    const boxes = (widgets || []).filter((w) => w.visible !== false && w.type !== "remote");
+    const spots = [[W - size - m, H - size - m], [m, H - size - m], [W - size - m, m], [m, m],
+      [(W - size) / 2, H - size - m], [(W - size) / 2, m], [W - size - m, (H - size) / 2], [m, (H - size) / 2]];
+    let best = null;
+    for (const [x, y] of spots) {
+      let cost = 0;
+      for (const b of boxes) {
+        const ox = Math.max(0, Math.min(x + size, b.x + b.w) - Math.max(x, b.x));
+        const oy = Math.max(0, Math.min(y + size, b.y + b.h) - Math.max(y, b.y));
+        cost += ox * oy * (weight[b.type] == null ? 1 : weight[b.type]);
+      }
+      if (!best || cost < best.cost) best = { x: Math.round(x), y: Math.round(y), cost };
+    }
+    return best;
   }
 
   // Ready-made arrangements to start from. They only move boxes; nothing reaches a TV until Save.
@@ -82,15 +107,29 @@
     const devices = FD.settings.tv.devices || [];
     const device = devices.find((d) => d.id === FD.layoutTarget) || null;
     if (!device) FD.layoutTarget = "";
-    const ownLayout = device && device.layout && device.layout.widgets;
-    const saved = ownLayout || (FD.settings.layout && FD.settings.layout.widgets);   // a screen without its own starts from the shared one
+    // Which page: Home is the screen's ordinary layout; the others start from a ready-made arrangement
+    const pageId = PAGE_LIST.some(([id]) => id === FD.layoutPage) ? FD.layoutPage : "home";
+    FD.layoutPage = pageId;
+    const isHome = pageId === "home";
+    const sharedPage = (FD.settings.pages || {})[pageId] || {};
+    const ownPage = device && !isHome ? ((device.pages || {})[pageId] || {}) : {};
+    const ownLayout = isHome ? device && device.layout && device.layout.widgets : ownPage.layout && ownPage.layout.widgets;
+    const sharedLayout = isHome ? FD.settings.layout : sharedPage.layout || (FD.settings.readyPages || {})[pageId];
+    const saved = ownLayout || (sharedLayout && sharedLayout.widgets);   // a screen without its own starts from the shared one
+    const pageShown = isHome || (device ? ownPage.visible !== undefined ? ownPage.visible : sharedPage.visible !== false : sharedPage.visible !== false);
+    const pageName = (PAGE_LIST.find(([id]) => id === pageId) || [])[1];
     const tickerOn = !!(FD.settings.stocks.enabled && FD.settings.stocks.symbols.length);
     // Any widget missing from a saved layout starts at its built-in place, hidden
     const base = builtIn(tickerOn);
     let widgets = base.map((b) => {
       const s = saved && saved.find((w) => w.type === b.type);
-      return s ? JSON.parse(JSON.stringify(s)) : { ...b, visible: !saved && b.visible !== false };
+      return s ? JSON.parse(JSON.stringify(s)) : { ...b, visible: (!saved || b.type === "remote") && b.visible !== false };
     });
+    // A page that never placed the QR code shows it where it hides the least (the TV does the same)
+    if (!(saved && saved.some((w) => w.type === "remote"))) {
+      const q = widgets.find((w) => w.type === "remote"), spot = qrSpot(widgets, 84);
+      Object.assign(q, { x: spot.x, y: spot.y, w: 84, h: 84 });
+    }
     let selected = "calendar", sample = true, dirty = false, scale = 0.4, raf = 0;
 
     const get = (t) => widgets.find((w) => w.type === t);
@@ -100,7 +139,7 @@
       clearTimeout(raf);
       raf = setTimeout(() => {
         const f = $("#lay-frame");
-        if (f && f.contentWindow) f.contentWindow.postMessage({ type: "fd-layout", layout: current() }, location.origin);
+        if (f && f.contentWindow) f.contentWindow.postMessage({ type: "fd-layout", layout: current(), background: pageId === "photos" ? "photos" : null }, location.origin);
       }, 25);
     }
 
@@ -148,7 +187,10 @@
     }
 
     function drawList() {
-      $("#wlist").innerHTML = widgets.map((w) => `<button type="button" class="wchip${w.type === selected ? " sel" : ""}${w.visible ? "" : " off"}" data-type="${w.type}" aria-pressed="${w.type === selected}">${NAMES[w.type]}${w.visible ? "" : " (hidden)"}</button>`).join("");
+      const chip = (w) => `<button type="button" class="wchip${w.type === selected ? " sel" : ""}" data-type="${w.type}" aria-pressed="${w.type === selected}">${NAMES[w.type]}</button>`;
+      const on = widgets.filter((w) => w.visible), off = widgets.filter((w) => !w.visible);
+      $("#wlist").innerHTML = `<div class="wgroup"><span class="wlabel">On this page</span>${on.map(chip).join("") || `<span class="sub">Nothing yet</span>`}</div>
+        ${off.length ? `<div class="wgroup"><span class="wlabel">Add to this page</span>${off.map((w) => `<button type="button" class="wchip add" data-add="${w.type}">+ ${NAMES[w.type]}</button>`).join("")}</div>` : ""}`;
     }
 
     function changed() { dirty = true; paint(); post(); $("#lay-state").textContent = "Not saved yet"; }
@@ -172,15 +214,20 @@
     function draw() {
       page.innerHTML = `
         <h1>Layout</h1>
-        ${devices.length ? `<div class="group"><div class="item" style="grid-template-columns:1fr">
-          <label class="tfield">Editing the layout for
+        <div class="group"><div class="item" style="grid-template-columns:1fr">
+          <div class="inline">
+          ${devices.length ? `<label class="tfield">Screen
             <select id="lay-target">
-              <option value="">Every screen (shared layout)</option>
-              ${devices.map((d) => `<option value="${esc(d.id)}" ${device && d.id === device.id ? "selected" : ""}>${esc(d.name)}${d.layout ? " (own layout)" : ""}</option>`).join("")}
-            </select></label>
-          <span class="sub">${device ? (ownLayout ? `${esc(device.name)} has its own layout. Changes here affect only that screen.` : `${esc(device.name)} follows the shared layout. Saving here gives it a layout of its own.`)
-            : "Screens without a layout of their own show this one, including the Pi on the server itself."}</span>
-        </div></div>` : ""}
+              <option value="">Every screen (shared)</option>
+              ${devices.map((d) => `<option value="${esc(d.id)}" ${device && d.id === device.id ? "selected" : ""}>${esc(d.name)}</option>`).join("")}
+            </select></label>` : ""}
+          <label class="tfield">Page
+            <select id="lay-page">${PAGE_LIST.map(([id, name]) => `<option value="${id}" ${id === pageId ? "selected" : ""}>${name}</option>`).join("")}</select></label>
+          ${isHome ? "" : `<label class="show" style="align-self:end;padding-bottom:6px"><input type="checkbox" id="lay-shown" ${pageShown ? "checked" : ""}> Show this page${device ? " on this screen" : ""}</label>`}
+          </div>
+          <span class="sub">${device ? (ownLayout ? `${esc(device.name)} has its own ${pageName} page. Changes here affect only that screen.` : `${esc(device.name)} follows the shared ${pageName} page. Saving here gives it one of its own.`)
+            : isHome ? "Screens without a Home layout of their own show this one, such as a Fire TV or the Pi." : `Every screen shows this ${pageName} page unless it has its own. The phone remote switches between pages.`}</span>
+        </div></div>
         <p class="lede">Move and resize anything on the TV. Drag a box to move it, drag its edges or corners to resize it, or use the arrow keys (hold Shift to resize). Everything snaps to a 10-pixel grid.</p>
         <div class="lay-stage" id="stage">
         <button type="button" class="secondary lay-full" id="lay-full" aria-label="Fullscreen" title="Fullscreen (Esc to leave)">⤢ Fullscreen</button>
@@ -192,7 +239,8 @@
         </div>
         <div class="inline" style="margin:10px 2px 0">
           <label class="show"><input type="checkbox" id="sample" ${sample ? "checked" : ""}> Show sample data in the preview</label>
-          <span class="msg" id="lay-state" role="status">${device ? (ownLayout ? "Saved layout for this screen" : "Using the shared layout") : FD.settings.layout ? "Saved layout" : "The built-in arrangement"}</span>
+          <label class="show"><input type="checkbox" id="show-hidden"> Show hidden widgets</label>
+          <span class="msg" id="lay-state" role="status">${device ? (ownLayout ? "Saved layout for this screen" : "Using the shared layout") : isHome ? (FD.settings.layout ? "Saved layout" : "The built-in arrangement") : (sharedPage.layout ? "Saved layout" : "The ready-made arrangement")}</span>
         </div>
 
         <div class="inline" style="margin:18px 2px 0">
@@ -210,7 +258,7 @@
 
         <div class="savebar sticky">
           <button class="primary" id="lay-save" type="button">Save layout</button>
-          <button class="secondary" id="lay-reset" type="button">${device ? "Use the shared layout again" : "Back to the built-in arrangement"}</button>
+          <button class="secondary" id="lay-reset" type="button">${device ? "Use the shared layout again" : isHome ? "Back to the built-in arrangement" : "Back to the ready-made arrangement"}</button>
           <span class="msg" id="lay-msg" role="status"></span>
         </div>`;
       bind(); paint(); drawList(); inspector();
@@ -228,6 +276,20 @@
         if (kind === "builtin") widgets.forEach((w) => { if (["home", "camera", "camwall"].includes(w.type)) w.visible = false; });
         changed(); drawList(); inspector();
       };
+      $("#lay-page").onchange = (e) => {
+        if (dirty && !confirm("Switch pages? Changes you haven't saved will be lost.")) { e.target.value = pageId; return; }
+        FD.layoutPage = e.target.value;
+        FD.rerender();
+      };
+      const shown = $("#lay-shown");
+      if (shown) shown.onchange = async (e) => {
+        try {
+          const res = device ? await api("tv/page-visible", { id: device.id, page: pageId, visible: e.target.checked })
+            : await api("settings", { pages: { [pageId]: { visible: e.target.checked } } });
+          FD.settings = res.settings;
+          toast(e.target.checked ? `The ${pageName} page is shown.` : `The ${pageName} page is hidden.`);
+        } catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+      };
       const target = $("#lay-target");
       if (target) target.onchange = () => {
         if (dirty && !confirm("Switch screens? Changes you haven't saved will be lost.")) { target.value = FD.layoutTarget; return; }
@@ -235,10 +297,12 @@
         FD.rerender();
       };
       $("#sample").onchange = (e) => { sample = e.target.checked; $("#lay-frame").src = `/?mode=${sample ? "demo" : "live"}`; };
-      addEventListener("resize", paint);
+      const stage = $("#stage");
+      const onResize = () => (stage.isConnected ? paint() : removeEventListener("resize", onResize));   // stops once the page is gone
+      addEventListener("resize", onResize);
 
       // Fullscreen: the browser's own if there is one (not on an iPhone), else the stage fills the window
-      const stage = $("#stage"), fullBtn = $("#lay-full");
+      const fullBtn = $("#lay-full");
       const isFull = () => document.fullscreenElement === stage || stage.classList.contains("pseudo");
       const showFull = () => { if (!stage.isConnected) return; fullBtn.textContent = isFull() ? "✕ Leave fullscreen" : "⤢ Fullscreen"; paint(); };
       fullBtn.onclick = async () => {
@@ -251,9 +315,19 @@
         showFull();
         cv.focus();
       };
-      document.addEventListener("fullscreenchange", showFull);
-      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && stage.classList.contains("pseudo")) { stage.classList.remove("pseudo"); showFull(); } });
-      $("#wlist").onclick = (e) => { const t = e.target.dataset && e.target.dataset.type; if (t) select(t); };
+      // document listeners outlive the page, so each render replaces the last one's instead of adding more
+      document.removeEventListener("fullscreenchange", FD.layFull || showFull);
+      document.removeEventListener("keydown", FD.layEsc || showFull);
+      FD.layFull = showFull;
+      FD.layEsc = (e) => { if (e.key === "Escape" && stage.isConnected && stage.classList.contains("pseudo")) { stage.classList.remove("pseudo"); showFull(); } };
+      document.addEventListener("fullscreenchange", FD.layFull);
+      document.addEventListener("keydown", FD.layEsc);
+      $("#wlist").onclick = (e) => {
+        const d = e.target.dataset || {};
+        if (d.add) { get(d.add).visible = true; changed(); select(d.add); return; }    // one click puts it on the page
+        if (d.type) select(d.type);
+      };
+      $("#show-hidden").onchange = (e) => { $("#canvas").classList.toggle("show-hidden", e.target.checked); };
 
       cv.addEventListener("pointerdown", (e) => {
         const el = e.target.closest(".lay-box");
@@ -296,7 +370,8 @@
       $("#lay-save").onclick = async () => {
         const msg = $("#lay-msg"); msg.className = "msg"; msg.textContent = "Saving…";
         try {
-          const res = device ? await api("tv/layout", { id: device.id, layout: current() }) : await api("settings", { layout: current() });
+          const res = device ? await api("tv/layout", { id: device.id, page: pageId, layout: current() })
+            : isHome ? await api("settings", { layout: current() }) : await api("settings", { pages: { [pageId]: { layout: current() } } });
           FD.settings = res.settings; dirty = false;
           msg.textContent = ""; $("#lay-state").textContent = device ? "Saved layout for this screen" : "Saved layout";
           toast("Saved. The TV updates within a minute.");
@@ -304,11 +379,12 @@
         } catch (err) { msg.className = "msg bad"; msg.textContent = err.message; }
       };
       $("#lay-reset").onclick = async () => {
-        if (!confirm(device ? `Make ${device.name} follow the shared layout again? Its own layout will be lost.` : "Go back to the built-in arrangement? Your own layout will be lost.")) return;
+        if (!confirm(device ? `Make ${device.name} follow the shared ${pageName} page again? Its own layout will be lost.` : `Go back to the ${isHome ? "built-in" : "ready-made"} arrangement? Your own layout will be lost.`)) return;
         try {
-          const res = device ? await api("tv/layout", { id: device.id, layout: null }) : await api("settings", { layout: null });
+          const res = device ? await api("tv/layout", { id: device.id, page: pageId, layout: null })
+            : isHome ? await api("settings", { layout: null }) : await api("settings", { pages: { [pageId]: { layout: null } } });
           FD.settings = res.settings;
-          toast(device ? `${device.name} follows the shared layout again.` : "Back to the built-in arrangement.");
+          toast(device ? `${device.name} follows the shared ${pageName} page again.` : `Back to the ${isHome ? "built-in" : "ready-made"} arrangement.`);
           FD.rerender();
         } catch (err) { toast(err.message); }
       };

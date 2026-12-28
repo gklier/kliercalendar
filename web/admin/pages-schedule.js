@@ -98,7 +98,7 @@
 
         <h2>Right now</h2>
         <div class="group"><div class="item" style="grid-template-columns:1fr">
-          <p id="now-line" style="margin:0">${FD.sleepLine()}</p>
+          <p style="margin:0">${FD.sleepLine()}</p>
           <div class="inline">
             <select id="ov-hours" aria-label="For how long" style="width:auto">
               ${[[0.5, "30 minutes"], [1, "1 hour"], [2, "2 hours"], [4, "4 hours"], [8, "8 hours"]].map(([v, l]) => `<option value="${v}" ${v === 2 ? "selected" : ""}>${l}</option>`).join("")}
@@ -171,7 +171,6 @@
         enabled = true; draw();
       };
       FD.bindSave(form, () => ({ schedule: { enabled: $("#sch-on").checked, rules: readRules() } }), async () => {
-        FD.status = await api("status").catch(() => FD.status);
         rules = FD.settings.schedule.rules.map((r) => ({ ...r })); enabled = FD.settings.schedule.enabled;
         draw();
         toast("Saved. The TV follows the new times within a few seconds.");

@@ -97,6 +97,10 @@ body.light .day.today .day-head .n, body.light .chip-ev:not(.light), body.light 
 .photo { position: fixed; inset: 0; background: center / cover no-repeat; opacity: 0; transition: opacity 2s ease; display: none; }
 body.photos .photo { display: block; }
 .photo.on { opacity: 1; }
+/* The whole photo, sharp and uncropped, sits on a blurred copy of itself */
+.photo::before { content: ""; position: absolute; inset: -40px; background: inherit; filter: blur(24px) brightness(0.8); }
+.photo-img { position: absolute; inset: 0; background: center / contain no-repeat; }
+body.lite .photo::before { background: #0b0d12; filter: none; }
 .photo::after { content: ""; position: absolute; inset: 0; background: rgba(0, 0, 0, var(--photo-dim, 0.3)); }
 body.light .photo::after { background: rgba(255, 255, 255, calc(var(--photo-dim, 0.3) * 0.75)); }
 body.bg-custom .sky { display: none; }
@@ -455,3 +459,40 @@ body.lite { transition: none; }
 
 @media (prefers-reduced-motion: reduce) { .orb { animation: none; } }
 body.light .tile-icon { background: rgba(60, 60, 67, 0.55); }
+
+/* ---------- Pages and the phone remote ---------- */
+
+.markets { display: none; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 18px; padding: 24px; align-content: start; overflow: hidden; }
+.mk { background: var(--well); border-radius: 18px; padding: 18px 20px 14px; display: grid; gap: 4px; min-width: 0; }
+.mk-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.mk-top b { font-size: 26px; font-weight: 700; }
+.mk-top span { font-size: 15px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mk-price { font-size: 44px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.mk-chg { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mk-chg.up { color: var(--green); }
+.mk-chg.down { color: var(--red); }
+.spark { width: 100%; height: 64px; margin-top: 6px; }
+.spark polyline { fill: none; stroke-width: 2.2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+
+.remote-qr { flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: #FFFFFF; color: #1C1C1E; border-radius: 12px; padding: 5px; z-index: 5; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); opacity: 0.92; }
+.remote-qr span { display: none; }
+.remote-qr.labeled span { display: block; }
+.remote-qr .qr { width: 100%; flex: 1; min-height: 0; display: grid; place-items: center; }
+.remote-qr .qr svg { width: 100%; height: 100%; }
+.remote-qr span { font-size: 12px; font-weight: 600; white-space: nowrap; }
+
+.page-dots { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); display: flex; gap: 8px; z-index: 4; }
+.page-dots i { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, 0.35); }
+.page-dots i.on { background: rgba(255, 255, 255, 0.9); }
+body.light .page-dots i { background: rgba(0, 0, 0, 0.25); }
+body.light .page-dots i.on { background: rgba(0, 0, 0, 0.7); }
+.page-dots[hidden] { display: none; }
+
+body.page-fade .stage > * { animation: page-in 0.3s ease-out; }
+@keyframes page-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { body.page-fade .stage > * { animation: none; } }
+
+/* TV remote: the camera picked with the arrow keys, and a short reminder of the keys */
+.nav-focus { outline: 6px solid #38bdf8; outline-offset: -6px; box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.35), 0 0 40px rgba(56, 189, 248, 0.45); }
+.nav-hint { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 28px; padding: 10px 26px; border-radius: 999px; background: rgba(11, 22, 38, 0.85); color: rgba(255, 255, 255, 0.9); font: 600 20px/1 Inter, system-ui, sans-serif; white-space: nowrap; opacity: 0; transition: opacity 0.25s; pointer-events: none; z-index: 50; }
+.nav-hint.on { opacity: 1; }

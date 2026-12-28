@@ -1,0 +1,50 @@
+/* The phone remote. Same tokens as the settings site (the house design guide), sized for thumbs. */
+:root {
+  --bg: #F2F2F7; --surface: #FFFFFF; --surface-2: #F2F2F7; --ink: #1C1C1E; --muted: #6C6C70; --line: #D1D1D6;
+  --fill: rgba(120, 120, 128, 0.12); --fill-strong: rgba(120, 120, 128, 0.22);
+  --accent: #0066CC; --accent-soft: rgba(0, 102, 204, 0.12); --accent-ink: #FFFFFF; --bad: #C4001A;
+  --panel-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.05);
+  --focus: color-mix(in srgb, var(--accent) 50%, transparent);
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000; --surface: #1C1C1E; --surface-2: #2C2C2E; --ink: #F5F5F7; --muted: #A1A1A6; --line: #3A3A3C;
+    --fill: rgba(120, 120, 128, 0.24); --fill-strong: rgba(120, 120, 128, 0.36);
+    --accent: #4DA3FF; --accent-soft: rgba(77, 163, 255, 0.18); --accent-ink: #00162E; --bad: #FF6961;
+    --panel-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.4);
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 var(--font); -webkit-font-smoothing: antialiased; }
+.remote { max-width: 34rem; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
+h1 { font-size: 1.6rem; font-weight: 600; margin: 8px 0 2px; text-wrap: balance; }
+h2 { font-size: 1rem; font-weight: 600; margin: 22px 4px 8px; }
+.sub { color: var(--muted); font-size: 0.9rem; margin: 0 4px 8px; }
+.sub.bad { color: var(--bad); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+
+button { font: inherit; font-weight: 500; color: var(--ink); background: var(--fill); border: 0; border-radius: 999px; min-height: 48px; padding: 0 18px; cursor: pointer; transition: transform 0.08s, background 0.1s; touch-action: manipulation; }
+button:active, button.pressed { transform: scale(0.97); background: var(--fill-strong); }
+button:disabled { opacity: 0.45; }
+button.primary { background: var(--accent); color: var(--accent-ink); }
+
+.pad { margin-top: 12px; display: grid; grid-template-columns: 64px 1fr 64px; align-items: center; gap: 8px; background: var(--surface); border-radius: 18px; box-shadow: var(--panel-shadow); padding: 18px 10px; touch-action: pan-y; user-select: none; }
+.pad .arrow { min-height: 96px; font-size: 2.4rem; line-height: 1; padding: 0; border-radius: 14px; }
+.now { text-align: center; }
+.page-name { font-size: 1.5rem; font-weight: 600; }
+.dots { display: flex; justify-content: center; gap: 8px; margin: 10px 0 6px; }
+.dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--fill-strong); }
+.dots i.on { background: var(--accent); }
+.hint { color: var(--muted); font-size: 0.8rem; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.tile { min-height: 64px; border-radius: 14px; background: var(--surface); box-shadow: var(--panel-shadow); }
+.tile.on { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); font-weight: 600; }
+.actions { display: grid; gap: 10px; margin-top: 24px; }
+.wide { width: 100%; min-height: 52px; }
+
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }

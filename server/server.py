@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime as dt
+import base64
 import hashlib
 import hmac
 import http.client
@@ -44,8 +45,11 @@ import math
 import mimetypes
 import os
 import platform
+import queue
+import random
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -53,6 +57,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -176,6 +181,10 @@ DEFAULT_CONFIG: dict = {
         {"id": "nightly", "days": [0, 1, 2, 3, 4, 5, 6], "off": "22:00", "on": "06:45", "enabled": True}]},
     # Free layout: None keeps the built-in arrangement; see _layout() for the shape
     "layout": None,
+    # The phone remote: a QR code on each screen; codes change daily (derived from the secret, never shown)
+    "remote": {"secret": "", "qr": True, "rotate_minutes": 0, "idle_minutes": 2, "phone_address": ""},
+    # The pages after Home: None means the ready-made arrangement (READY_PAGES)
+    "pages": {pid: {"layout": None, "visible": True} for pid in ("calendar", "weather", "cameras", "photos", "stocks")},
     # Home Assistant: locks, doors and the like as status tiles, and cameras as a tile or a motion pop-up
     "ha": {"enabled": False, "url": "", "token": "", "entities": [], "cameras": [],
            "popup": {"enabled": True, "seconds": 30}, "alert_minutes": 10, "refresh_seconds": 10},
@@ -214,6 +223,13 @@ class Store:
                 tv["devices"].insert(0, {"id": "first", "name": "First TV key", "hash": tv["key_hash"], "made": ""})
             tv["key_hash"] = ""
         tv["devices"] = [d for d in tv["devices"] if isinstance(d, dict) and isinstance(d.get("id"), str) and isinstance(d.get("hash"), str)]
+        if not self.data["remote"].get("secret"):          # the phone codes' secret, made once and kept
+            self.data["remote"]["secret"] = secrets.token_hex(32)
+            if source is not None or self.path.parent.exists():
+                try:
+                    self.save(self.data, bump=False)
+                except OSError:
+                    pass
         for cal in self.data["calendar"]["calendars"]:
             cal.setdefault("id", secrets.token_hex(4))
             cal.setdefault("enabled", True)
@@ -289,7 +305,32 @@ HA_TOKEN = re.compile(r"^[A-Za-z0-9._~+/=-]{20,2000}$")
 BG_CHOICES = {"sky", "photos", "photo", "gradient", "color"}
 APPEARANCE = {"auto", "light", "dark"}
 PHOTO_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
-LAYOUT_TYPES = ("clock", "weather", "drive", "calendar", "focus", "ticker", "home", "camera", "camwall")
+LAYOUT_TYPES = ("clock", "weather", "drive", "calendar", "focus", "ticker", "home", "camera", "camwall", "markets", "remote")
+
+# A screen's pages, in order. Home is the screen's ordinary layout; the others start from READY_PAGES and can be
+# rearranged in the layout editor, shared or per screen, and hidden per screen.
+PAGE_IDS = ("home", "calendar", "weather", "cameras", "photos", "stocks")
+PAGE_NAMES = {"home": "Home", "calendar": "Calendar", "weather": "Weather", "cameras": "Cameras", "photos": "Photos", "stocks": "Stocks"}
+
+
+def _w(t: str, x: int, y: int, w: int, h: int, scale: Any = "auto", **options) -> dict:
+    d = {"type": t, "x": x, "y": y, "w": w, "h": h, "visible": True, "scale": scale}
+    if options:
+        d["options"] = options
+    return d
+
+
+_QR = ("remote", 1824, 12, 84, 84)            # small, top right, clear of everything on the ready-made pages
+READY_PAGES = {
+    "calendar": {"version": 1, "widgets": [_w("clock", 32, 24, 300, 120), _w("calendar", 32, 170, 1856, 880, 1, days=28), _w(*_QR)]},
+    "weather": {"version": 1, "widgets": [_w("clock", 32, 24, 300, 120), _w("weather", 32, 170, 1856, 600),
+                                          _w("drive", 32, 800, 1856, 250), _w(*_QR)]},
+    "cameras": {"version": 1, "widgets": [_w("clock", 32, 24, 300, 120), _w("camwall", 32, 170, 1856, 880, 1, cameras=[]), _w(*_QR)]},
+    "photos": {"version": 1, "widgets": [_w("clock", 40, 40, 340, 160), _w("focus", 1478, 640, 410, 400, 1), _w(*_QR)]},
+    "stocks": {"version": 1, "widgets": [_w("clock", 32, 24, 300, 120), _w("markets", 32, 170, 1856, 800, 1),
+                                         _w("ticker", 32, 1004, 1856, 50, speed=90), _w(*_QR)]},
+}
+PAGE_BACKGROUND = {"photos": "photos"}     # a page that shows the photo slideshow whatever the screen's background
 
 
 def normalize_symbol(sym: str) -> str:
@@ -383,6 +424,128 @@ def _layout(v: Any) -> dict | None:
             item["options"] = {"cameras": cams}
         out.append(item)
     return {"version": 1, "widgets": out}
+
+
+ORIGIN = re.compile(r"https?://[A-Za-z0-9.\-\[\]:]+")
+
+
+def _remote_options(v: Any, shared: bool = False) -> dict:
+    """Remote settings: QR shown, rotate pages every N minutes (0 = never), go back to the first page after
+    N minutes without remote use (0 = never), and (shared only) the address phones use to reach the server."""
+    if not isinstance(v, dict):
+        raise ValueError("Remote settings must be an object")
+    out: dict = {}
+    if "qr" in v:
+        out["qr"] = bool(v["qr"])
+    if "rotate_minutes" in v:
+        out["rotate_minutes"] = _int(v["rotate_minutes"], "Rotate pages every", 0, 120)
+    if "idle_minutes" in v:
+        out["idle_minutes"] = _int(v["idle_minutes"], "Back to the first page after", 0, 60)
+    if shared and "phone_address" in v:
+        addr = _str(v["phone_address"], "Address phones use", 200).rstrip("/")
+        if addr and not ORIGIN.fullmatch(addr):
+            raise ValueError("The address phones use looks like http://192.168.1.10:8080")
+        out["phone_address"] = addr
+    return out
+
+
+def on_home_network(ip: str) -> bool:
+    """A private address: the house's own network (or this machine). The remote only answers these."""
+    try:
+        return ipaddress.ip_address(ip).is_private
+    except ValueError:
+        return False
+
+
+class RateLimit:
+    """At most `per_second` calls a second for each key."""
+
+    def __init__(self, per_second: int):
+        self.per_second = per_second
+        self.seen: dict[str, deque] = {}
+        self.lock = threading.Lock()
+
+    def allow(self, *keys: str) -> bool:
+        now = time.monotonic()
+        with self.lock:
+            for k in keys:
+                q = self.seen.setdefault(k, deque())
+                while q and now - q[0] > 1.0:
+                    q.popleft()
+                if len(q) >= self.per_second:
+                    return False
+            for k in keys:
+                self.seen[k].append(now)
+            return True
+
+
+REMOTE_HEARTBEAT = 12        # seconds between keep-alive comments on a screen's stream
+REMOTE_LATE = 5              # an action is still delivered to a stream that connects this many seconds later
+
+
+class RemoteHub:
+    """Delivers phone actions to the screens' open streams, one queue per open stream."""
+
+    def __init__(self):
+        self.streams: dict[str, list[queue.Queue]] = {}
+        self.pending: dict[str, list[tuple[float, dict]]] = {}
+        self.page: dict[str, str] = {}          # each screen's current page, as it last reported it
+        self.seen: dict[str, float] = {}        # when each screen last had its remote stream open
+        self.lock = threading.Lock()
+
+    def subscribe(self, screen: str) -> queue.Queue:
+        q: queue.Queue = queue.Queue()
+        with self.lock:
+            self.seen[screen] = time.time()
+            self.streams.setdefault(screen, []).append(q)
+            for t, ev in self.pending.pop(screen, []):
+                if time.monotonic() - t <= REMOTE_LATE:
+                    q.put(ev)
+        return q
+
+    def unsubscribe(self, screen: str, q: queue.Queue) -> None:
+        with self.lock:
+            if q in self.streams.get(screen, []):
+                self.streams[screen].remove(q)
+            self.seen[screen] = time.time()
+
+    def listening(self, screen: str, within: float = 600) -> bool:
+        """A screen that has its stream open now, or had it in the last ten minutes (a TV, not a tablet)."""
+        with self.lock:
+            return bool(self.streams.get(screen)) or time.time() - self.seen.get(screen, 0) < within
+
+    def publish(self, screen: str, event: dict) -> int:
+        event = {**event, "t": int(time.time() * 1000)}     # the TV drops anything older than a few seconds
+        with self.lock:
+            open_now = self.streams.get(screen, [])
+            for q in open_now:
+                q.put(event)
+            if not open_now:
+                now = time.monotonic()
+                kept = [(t, e) for t, e in self.pending.get(screen, []) if now - t <= REMOTE_LATE]
+                self.pending[screen] = kept + [(now, event)]
+            return len(open_now)
+
+
+def _page_patch(v: Any, allow_home: bool = False) -> dict:
+    """A change to pages: {page id: {"layout"?: layout or None, "visible"?: bool}}."""
+    if not isinstance(v, dict):
+        raise ValueError("Pages must be listed by name")
+    out = {}
+    for pid, page in v.items():
+        if pid not in PAGE_IDS or (pid == "home" and not allow_home):
+            if pid == "home":
+                raise ValueError("Home is the screen's ordinary layout and can't be hidden")
+            raise ValueError(f"There is no page called {pid}")
+        if not isinstance(page, dict):
+            raise ValueError(f"The {PAGE_NAMES[pid]} page must be an object")
+        item = {}
+        if "layout" in page:
+            item["layout"] = _layout(page["layout"])
+        if "visible" in page:
+            item["visible"] = bool(page["visible"])
+        out[pid] = item
+    return out
 
 
 def _ha_entity(e: Any, i: int, domains: set, what: str) -> dict:
@@ -662,6 +825,11 @@ def _apply_settings(current: dict, patch: dict) -> dict:
 
     if "layout" in patch:
         c["layout"] = _layout(patch["layout"])
+    if "remote" in patch:
+        c["remote"].update(_remote_options(patch["remote"], shared=True))
+    if "pages" in patch:
+        for pid, change in _page_patch(patch["pages"]).items():
+            c["pages"].setdefault(pid, {"layout": None, "visible": True}).update(change)
 
     if "ha" in patch:
         if not isinstance(patch["ha"], dict):
@@ -696,7 +864,7 @@ def _apply_settings(current: dict, patch: dict) -> dict:
     if "photos" in patch and "folder" in patch["photos"]:
         folder = _str(patch["photos"]["folder"], "Photo folder", 500)
         if folder and not (folder.startswith("/") and Path(folder).is_dir()):
-            raise ValueError("Photo folder must be a full path to a folder on the Pi, like /media/usb/Family")
+            raise ValueError(f"The dashboard can't see a folder at {folder}. Use a full path it can see, like /photos for a NAS share passed into its container.")
         c["photos"]["folder"] = folder
 
     c.pop("screen", None)                   # the old "which screen" choice: the TV always shows this dashboard now
@@ -712,9 +880,12 @@ def public_settings(c: dict) -> dict:
     """Settings as the admin page sees them: everything except secrets."""
     out = copy.deepcopy(c)
     out.pop("admin", None)
-    devices = [{"id": d["id"], "name": str(d.get("name", "TV")), "made": d.get("made", ""), "layout": d.get("layout")}
+    devices = [{"id": d["id"], "name": str(d.get("name", "TV")), "made": d.get("made", ""), "layout": d.get("layout"),
+                "pages": d.get("pages") or {}, "remote": d.get("remote") or {}}
                for d in c["tv"].get("devices", []) if isinstance(d, dict)]
     out["tv"] = {"key": {"set": bool(devices), "hint": ""}, "devices": devices}
+    out["remote"] = {k: v for k, v in c["remote"].items() if k != "secret"}
+    out["readyPages"] = READY_PAGES            # what each ready-made page looks like, for the layout editor
     out["tempest"]["token"] = mask(c["tempest"]["token"])
     out["drive"]["api_key"] = mask(c["drive"]["api_key"])
     out["stocks"].pop("api_key", None)      # never send an old Finnhub key to a browser
@@ -1370,14 +1541,34 @@ class Stocks:
         self.cfg = cfg
         self.tz = tz
         self.last: dict[str, dict] = {}   # symbol -> last good quote, kept through a failed refresh
+        self.sparks: dict[str, list[float]] = {}   # symbol -> today's prices every 5 minutes, for the Stocks page
+        self.spark_at: dict[str, float] = {}
+
+    @staticmethod
+    def market_open() -> bool:
+        """US markets, with pre- and after-hours: 4 AM to 8 PM Eastern on weekdays."""
+        et = dt.datetime.now(ZoneInfo("America/New_York"))
+        return et.weekday() < 5 and 4 <= et.hour < 20
+
+    def spark(self, sym: str) -> list[float]:
+        """Today's price line, asked for at most every 5 minutes while markets are open (once otherwise);
+        the last good line is kept if Yahoo fails."""
+        fresh = sym in self.spark_at and (not self.market_open() or time.time() - self.spark_at[sym] < 300)
+        if not fresh:
+            self.spark_at[sym] = time.time()
+            try:
+                closes = load_yfinance().Ticker(sym).history(period="1d", interval="5m")["Close"]
+                line = [round(float(x), 4) for x in list(closes) if x == x][-100:]
+                if line:
+                    self.sparks[sym] = line
+            except Exception:  # noqa: BLE001 — a missing line never costs the price
+                pass
+        return self.sparks.get(sym, [])
 
     def interval(self) -> float:
         n = len(self.cfg.get("symbols") or [])
         base = max(float(self.cfg.get("refresh_seconds", 30)), n * 2.5)
-        # US markets (with pre- and after-hours) run 4 AM to 8 PM Eastern on weekdays
-        et = dt.datetime.now(ZoneInfo("America/New_York"))
-        open_now = et.weekday() < 5 and 4 <= et.hour < 20
-        return base if open_now else max(base, 900)
+        return base if self.market_open() else max(base, 900)
 
     def quote(self, sym: str) -> dict:
         yf = load_yfinance()
@@ -1405,7 +1596,7 @@ class Stocks:
 
         def one(sym):
             try:
-                self.last[sym] = self.quote(sym)
+                self.last[sym] = {**self.quote(sym), "spark": self.spark(sym)}
             except UpstreamError as e:
                 return str(e)
             return None
@@ -1580,6 +1771,9 @@ def ha_describe(kind: str, state: str, minutes: int, alert: int, attrs: dict | N
     return {"text": text, "tone": tone, "icon": icon}
 
 
+UNREACHABLE = {"unavailable", "unknown", "missing"}      # Home Assistant can't reach the device, or it's gone
+
+
 class HomeAssistant:
     """Reads Home Assistant's REST API with a long-lived token the server keeps to itself.
     The TV never sees the token: pictures and states come through this server."""
@@ -1675,8 +1869,13 @@ class HomeAssistant:
         if bad:
             names = ", ".join(i["name"] for i in bad[:2]) + (f" and {len(bad) - 2} more" if len(bad) > 2 else "")
             summary = {"text": f"Needs attention: {names}", "tone": "bad"}
-        elif any(i["tone"] == "warn" for i in secure_kinds):
+        elif any(i["tone"] == "warn" and i["state"] not in UNREACHABLE for i in secure_kinds):
             summary = {"text": "Something is open", "tone": "warn"}
+        elif any(i["state"] in UNREACHABLE for i in secure_kinds):
+            # A lock Home Assistant can't reach (a flat battery, a radio dropout) isn't known to be locked
+            gone = [i for i in secure_kinds if i["state"] in UNREACHABLE]
+            names = ", ".join(i["name"] for i in gone[:2]) if len(gone) > 2 else " and ".join(i["name"] for i in gone)
+            summary = {"text": f"Not reporting: {names}" + (f" and {len(gone) - 2} more" if len(gone) > 2 else ""), "tone": "warn"}
         elif secure_kinds:
             summary = {"text": "All secure", "tone": "good"}
         else:
@@ -1806,6 +2005,8 @@ class App:
         self.routes: dict[str, tuple[float, dict]] = {}
         self.route_lock = threading.Lock()
         self.unfound: dict[str, float] = {}        # calendar addresses Google could only place in a town, for Settings
+        self.remote = RemoteHub()
+        self.remote_limit = RateLimit(10)
         self.build()
 
     @property
@@ -1834,6 +2035,7 @@ class App:
     def save(self, new_config: dict, quiet: bool = False) -> None:
         """quiet: keep the version the TV watches, so it doesn't reload (for things it never reads, like the sleep schedule)"""
         self.store.save(new_config, bump=not quiet)
+        self.photo_cache = None            # a new photo folder shows at once
         self.build()
 
     def backup(self) -> bytes:
@@ -1862,19 +2064,233 @@ class App:
         return None
 
     def set_tv_layout(self, device_id: str, layout: Any) -> None:
-        """Give one screen its own layout (None: it follows the shared one again)."""
-        checked = _layout(layout)
+        """Give one screen its own Home layout (None: it follows the shared one again)."""
+        self.set_tv_page(device_id, "home", layout)
+
+    def _device_copy(self, device_id: str) -> tuple[dict, dict]:
         new = copy.deepcopy(self.config)
         for d in new["tv"]["devices"]:
             if isinstance(d, dict) and d.get("id") == device_id:
-                if checked is None:
-                    d.pop("layout", None)
-                else:
-                    d["layout"] = checked
-                break
+                return new, d
+        raise ValueError("No screen has that key")
+
+    def set_tv_page(self, device_id: str, page_id: str, layout: Any) -> None:
+        """Give one screen its own arrangement of one page (None: it follows the shared page again)."""
+        if page_id not in PAGE_IDS:
+            raise ValueError(f"There is no page called {page_id}")
+        checked = _layout(layout)
+        new, d = self._device_copy(device_id)
+        if page_id == "home":
+            if checked is None:
+                d.pop("layout", None)
+            else:
+                d["layout"] = checked
         else:
-            raise ValueError("No screen has that key")
+            own = d.setdefault("pages", {}).setdefault(page_id, {})
+            if checked is None:
+                own.pop("layout", None)
+            else:
+                own["layout"] = checked
+            if not own:
+                d["pages"].pop(page_id)
         self.save(new)
+
+    def set_tv_page_visible(self, device_id: str, page_id: str, visible: bool) -> None:
+        """Show or hide one page on one screen."""
+        if page_id == "home":
+            raise ValueError("Home is the screen's ordinary layout and can't be hidden")
+        if page_id not in PAGE_IDS:
+            raise ValueError(f"There is no page called {page_id}")
+        new, d = self._device_copy(device_id)
+        d.setdefault("pages", {}).setdefault(page_id, {})["visible"] = bool(visible)
+        self.save(new)
+
+    def cached_photos(self) -> list[str]:
+        """The last known photo list. A NAS folder can be slow to walk (or hang), so no request waits for it:
+        the list is walked again in the background when it's over a minute old."""
+        hit = getattr(self, "photo_cache", None)
+        # A folder that takes a while to walk (a big NAS library: minutes) is walked again every 6 hours, not every minute
+        ttl = 60 if getattr(self, "photo_walk_seconds", 0) < 5 else 6 * 3600
+        if not hit or time.time() - hit[0] >= ttl:
+            self._refresh_photos()
+        return hit[1] if hit else []
+
+    def photos_changed(self) -> None:
+        """After an upload or a delete: a quick folder is listed again at once, a slow one in the background."""
+        if getattr(self, "photo_walk_seconds", 0) < 5:
+            self.photo_cache = (time.time(), self.photos())
+        else:
+            self.photo_cache = None
+            self._refresh_photos()
+
+    def photo_sample(self, n: int = 300) -> list[str]:
+        """What a screen (or Settings) gets: the whole list if it's small, else a fresh random handful of it.
+        Screens ask again every 30 minutes, so the slideshow keeps drawing from the whole library."""
+        found = self.cached_photos()
+        return random.sample(found, n) if len(found) > n else list(found)
+
+    def _refresh_photos(self) -> None:
+        lock = self.__dict__.setdefault("_photo_lock", threading.Lock())
+        if not lock.acquire(blocking=False):
+            return                                   # a walk is already running
+
+        def walk():
+            started = time.monotonic()
+            try:
+                self.photo_cache = (time.time(), self.photos())
+                self.photo_walk_seconds = time.monotonic() - started
+            finally:
+                lock.release()
+        threading.Thread(target=walk, daemon=True, name="photo-walk").start()
+
+    def screen_pages(self, key: str | None = None) -> list[dict]:
+        return self.pages_for(self.device_for(key))
+
+    def pages_for(self, dev: dict | None) -> list[dict]:
+        """One screen's pages, in order, inheriting page by page from the shared ones. Pages with nothing to show
+        (no cameras, no photos, the stock bar off) and pages hidden for this screen are left out."""
+        c = self.config
+        dev = dev or {}
+        own_pages = dev.get("pages") or {}
+        has = {"weather": bool(c["tempest"]["station_id"] and c["tempest"]["token"]),
+               "cameras": bool(c["ha"]["enabled"] and c["ha"]["cameras"]),
+               "photos": bool(self.cached_photos()),
+               "stocks": bool(c["stocks"]["enabled"] and c["stocks"]["symbols"])}
+        out = [{"id": "home", "name": PAGE_NAMES["home"], "layout": dev.get("layout") or c["layout"]}]
+        for pid in PAGE_IDS[1:]:
+            shared = c["pages"].get(pid) or {"layout": None, "visible": True}
+            own = own_pages.get(pid) or {}
+            if not own.get("visible", shared.get("visible", True)) or not has.get(pid, True):
+                continue
+            page = {"id": pid, "name": PAGE_NAMES[pid],
+                    "layout": own.get("layout") or shared.get("layout") or READY_PAGES[pid]}
+            if pid in PAGE_BACKGROUND:
+                page["background"] = PAGE_BACKGROUND[pid]
+            out.append(page)
+        return out
+
+    # ---- the phone remote
+
+    def device_by_id(self, screen_id: str) -> dict | None:
+        return next((d for d in self.config["tv"]["devices"] if isinstance(d, dict) and d.get("id") == screen_id), None)
+
+    def screen_id(self, key: str | None) -> str:
+        dev = self.device_for(key)
+        return dev["id"] if dev else "local"
+
+    def screen_known(self, screen_id: str) -> bool:
+        return self.device_by_id(screen_id) is not None or (screen_id == "local" and not self.offsite)
+
+    def remote_code(self, screen_id: str, day: dt.date) -> str:
+        mac = hmac.new(self.config["remote"]["secret"].encode(), f"{screen_id}|{day.isoformat()}".encode(), hashlib.sha256)
+        return base64.b32encode(mac.digest()).decode()[:10].lower()
+
+    def remote_code_ok(self, screen_id: str, code: str, now: dt.datetime | None = None) -> bool:
+        """Today's code works; yesterday's only until 3 a.m., so a code never lasts into a second day."""
+        if not isinstance(code, str) or not self.screen_known(screen_id):
+            return False
+        now = now or dt.datetime.now(self.tz)
+        if hmac.compare_digest(code, self.remote_code(screen_id, now.date())):
+            return True
+        return now.hour < 3 and hmac.compare_digest(code, self.remote_code(screen_id, now.date() - dt.timedelta(days=1)))
+
+    def new_remote_codes(self) -> None:
+        new = copy.deepcopy(self.config)
+        new["remote"]["secret"] = secrets.token_hex(32)
+        self.save(new)
+
+    def remote_options(self, dev: dict | None) -> dict:
+        shared = self.config["remote"]
+        own = (dev or {}).get("remote") or {}
+        return {k: own.get(k, shared[k]) for k in ("qr", "rotate_minutes", "idle_minutes")}
+
+    def set_tv_remote(self, device_id: str, change: dict) -> None:
+        """One screen's own remote options; a value of None follows the shared setting again."""
+        new, d = self._device_copy(device_id)
+        own = d.setdefault("remote", {})
+        clear = [k for k, v in (change or {}).items() if v is None]
+        own.update(_remote_options({k: v for k, v in (change or {}).items() if v is not None}))
+        for k in clear:
+            own.pop(k, None)
+        if not own:
+            d.pop("remote")
+        self.save(new)
+
+    def lan_origin(self) -> str:
+        """This machine's address on the home network, for a screen that loads the dashboard from localhost."""
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+                sk.connect(("192.168.0.1", 9))          # no packet is sent; this only picks the outgoing interface
+                ip = sk.getsockname()[0]
+            return f"http://{ip}:{self.config.get('port', 8080)}" if on_home_network(ip) else ""
+        except OSError:
+            return ""
+
+    def remote_config(self, key: str | None) -> dict:
+        sid = self.screen_id(key)
+        code = self.remote_code(sid, dt.datetime.now(self.tz).date())
+        base = self.config["remote"]["phone_address"] or (self.lan_origin() if sid == "local" else "")
+        return {"screen": sid, "code": code, "url": f"{base}/remote#s={sid}&c={code}",
+                **self.remote_options(self.device_by_id(sid))}
+
+    def remote_cameras(self) -> list[dict]:
+        ha = self.config["ha"]
+        return [{"id": c["id"], "name": c.get("name") or c["id"]} for c in ha["cameras"]] if ha["enabled"] else []
+
+    def remote_info(self, screen_id: str) -> dict:
+        """What a phone may know: names and buttons only."""
+        dev = self.device_by_id(screen_id)
+        pages = [{"id": p["id"], "name": p["name"]} for p in self.pages_for(dev)]
+        return {"screen": (dev or {}).get("name") or "TV", "pages": pages,
+                "page": self.remote.page.get(screen_id, "home"), "cameras": self.remote_cameras(),
+                "asleep": bool(self.sleep_now().get("asleep"))}
+
+    def screens_for(self, controller_id: str) -> list[dict]:
+        """The screens a tablet can control: every other screen, with its pages and the page it's on."""
+        out = []
+        ids = [d["id"] for d in self.config["tv"]["devices"] if isinstance(d, dict)]
+        if not self.offsite:
+            ids.append("local")
+        for sid in ids:
+            if sid == controller_id or not self.remote.listening(sid):
+                continue
+            dev = self.device_by_id(sid)
+            out.append({"id": sid, "name": (dev or {}).get("name") or "TV",
+                        "pages": [{"id": p["id"], "name": p["name"]} for p in self.pages_for(dev)],
+                        "page": self.remote.page.get(sid, "home")})
+        return out
+
+    def remote_action(self, screen_id: str, action: str) -> dict:
+        """Check a phone's action and pass it to the screen. Returns the page the screen is now on."""
+        ids = [p["id"] for p in self.pages_for(self.device_by_id(screen_id))]
+        cur = self.remote.page.get(screen_id, "home")
+        if cur not in ids:
+            cur = ids[0]
+        if not isinstance(action, str):
+            raise ValueError("Unknown action")
+        event: dict = {"action": action}
+        if action in ("next", "prev"):
+            step = 1 if action == "next" else -1
+            cur = ids[(ids.index(cur) + step) % len(ids)]
+            event["page"] = cur
+        elif action.startswith("page:"):
+            if action[5:] not in ids:
+                raise ValueError("That page isn't on this screen")
+            cur = event["page"] = action[5:]
+            event["action"] = "page"
+        elif action.startswith("camera:"):
+            if action[7:] not in {c["id"] for c in self.remote_cameras()}:
+                raise ValueError("That camera isn't on the dashboard")
+            event = {"action": "camera", "camera": action[7:]}
+        elif action == "back":
+            pass
+        elif action == "wake":
+            self.set_sleep_override("wake", 0.5)
+        else:
+            raise ValueError("Unknown action")
+        self.remote.page[screen_id] = cur
+        self.remote.publish(screen_id, event)
+        return {"ok": True, "page": cur}
 
     def display_config(self, key: str | None = None) -> dict:
         c = self.config
@@ -1883,6 +2299,7 @@ class App:
                                           "wind": c["tempest"]["units"]["wind"],
                                           "precip": c["tempest"]["units"]["precip"]},
                 "home": c["home"]["label"], "version": self.store.version, "layout": own or c["layout"],
+                "pages": self.screen_pages(key), "remote": self.remote_config(key),
                 "ha": {"status": bool(c["ha"]["enabled"] and c["ha"]["entities"]),
                        "cameras": bool(c["ha"]["enabled"] and c["ha"]["cameras"]),
                        "popup": bool(c["ha"]["popup"]["enabled"])},
@@ -1958,17 +2375,44 @@ class App:
         return Path(folder) if folder else self.state_dir.parent / "photos"
 
     def photos(self) -> list[str]:
+        """Every photo in the folder and its subfolders (a NAS library is usually organized in folders),
+        as paths relative to the folder. Hidden files and folders are skipped."""
+        root = self.photo_dir()
+        out: list[str] = []
+        # rglob quietly skips a folder it may not open, so check the top one first and say why nothing shows
+        self.photo_problem = None
         try:
-            return sorted(p.name for p in self.photo_dir().iterdir()
-                          if p.suffix.lower() in PHOTO_TYPES and not p.name.startswith("."))
+            os.listdir(root)
+        except PermissionError:
+            self.photo_problem = (f"The dashboard isn't allowed to open {root}. On a NAS share, give the dashboard's "
+                                  "container the share folder's group (group_add in the stack) or let everyone read it.")
+            return out
         except OSError:
-            return []
+            if self.config["photos"].get("folder"):
+                self.photo_problem = f"The dashboard can't find a folder at {root}."
+            return out
+        try:
+            for p in root.rglob("*"):
+                rel = p.relative_to(root)
+                # Hidden files, and a NAS's own folders (Synology thumbnails in @eaDir, the #recycle bin)
+                if p.suffix.lower() in PHOTO_TYPES and not any(part[:1] in ".@#" for part in rel.parts) and p.is_file():
+                    out.append(rel.as_posix())
+                    if len(out) >= 300000:
+                        break
+        except OSError:
+            pass
+        return sorted(out)
 
     def photo_path(self, name: str) -> Path | None:
-        if "/" in name or "\\" in name or name.startswith(".") or Path(name).suffix.lower() not in PHOTO_TYPES:
+        """A photo by its relative path, or None for anything outside the folder, hidden, or not a photo."""
+        if not name or "\\" in name or name.startswith("/") or Path(name).suffix.lower() not in PHOTO_TYPES:
             return None
-        p = self.photo_dir() / name
-        return p if p.is_file() else None
+        parts = name.split("/")
+        if any(not part or part[:1] in ".@#" or part == ".." for part in parts):
+            return None
+        root = self.photo_dir().resolve()
+        p = (root / name).resolve()
+        return p if root in p.parents and p.is_file() else None
 
     # --- the TV screen
 
@@ -2125,7 +2569,8 @@ class App:
             "screen": {"kiosk": self.kiosk_online(), "frames": self.tv_frames or None,
                        "sleep": self.sleep_now()},
             "info": self.info(),
-            "photos": len(self.photos()),
+            "photos": len(self.cached_photos()),          # never a fresh walk: a NAS library takes minutes
+            "photoProblem": getattr(self, "photo_problem", None),
             "maps": self.maps_budget.status(),
             "unfoundAddresses": list(self.unfound),
             "version": self.store.version,
@@ -2243,6 +2688,47 @@ def make_handler(app: App):
         def admin(self) -> bool:
             return app.sessions.valid(self._cookie())
 
+        def screen_key(self) -> str | None:
+            auth = self.headers.get("Authorization") or ""
+            return auth[7:].strip() if auth.startswith("Bearer ") else self._cookie("fd_tv")
+
+        def remote_problem(self, sid: str, code: str):
+            """None if a phone may use the remote for this screen, else the answer to send."""
+            if not on_home_network(self.ip):
+                return self._json(403, {"error": "Connect to the home Wi-Fi to use the remote."})
+            if not app.remote_code_ok(sid, code):
+                return self._json(403, {"error": "This code has changed. Scan the code on the TV again."})
+            return None
+
+        def remote_stream(self):
+            """Server-sent events for one screen: phone actions as they arrive, and a keep-alive comment."""
+            sid = app.screen_id(self.screen_key())
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            self.close_connection = True
+            try:                                          # Linux: give up on a vanished screen after 30 s, not 15 minutes
+                self.connection.setsockopt(socket.IPPROTO_TCP, getattr(socket, "TCP_USER_TIMEOUT", 18), 30000)
+            except (OSError, AttributeError):
+                pass
+            q = app.remote.subscribe(sid)
+            try:
+                self.wfile.write(b"retry: 3000\n\n")
+                self.wfile.flush()
+                while True:
+                    try:
+                        chunk = f"data: {json.dumps(q.get(timeout=REMOTE_HEARTBEAT))}\n\n"
+                    except queue.Empty:
+                        chunk = "event: ping\ndata: {}\n\n"      # a named event, so the TV can tell the line is alive
+                    self.wfile.write(chunk.encode())
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass                                     # the screen went away; it reconnects by itself
+            finally:
+                app.remote.unsubscribe(sid, q)
+
         def tv(self) -> bool:
             """The TV itself: the Pi's own browser (on the Pi), or a TV key (off-site)."""
             if not app.offsite and is_loopback(self.client_address[0]):
@@ -2305,6 +2791,19 @@ def make_handler(app: App):
             if path == "/admin":
                 return self._send(301, b"", "text/plain", headers={"Location": "/admin/"})
 
+            if path == "/api/remote/info":                   # a phone: no sign-in, but the day's code and the home network
+                sid, code = (q.get("s") or [""])[0], (q.get("c") or [""])[0]
+                problem = self.remote_problem(sid, code)
+                return problem or self._json(200, app.remote_info(sid))
+            if path == "/api/remote/screens":                # a tablet: the other screens it can control
+                if not self.tv():
+                    return self._json(401, {"error": "Only a screen can control the others."})
+                return self._json(200, {"screens": app.screens_for(app.screen_id(self.screen_key())),
+                                        "cameras": app.remote_cameras(), "asleep": bool(app.sleep_now().get("asleep"))})
+            if path == "/api/remote/stream":
+                if not self.tv():
+                    return self._json(401, {"error": "Only a screen can listen for the remote."})
+                return self.remote_stream()
             if path.startswith("/api/") or path == "/healthz" or path.startswith("/photos/"):
                 if not (self.tv() or self.admin() or app.config["display"]["shareOnNetwork"]):
                     return self._json(401, {"error": "Sign in at /admin to view the dashboard from this device."})
@@ -2317,13 +2816,51 @@ def make_handler(app: App):
         def _post(self):
             url = urllib.parse.urlsplit(self.path)
             path = url.path
-            if not path.startswith("/admin/api/") and path != "/api/tv/pair":
+            if not path.startswith("/admin/api/") and path not in ("/api/tv/pair", "/api/remote", "/api/remote/state", "/api/remote/control"):
                 return self._json(404, {"error": "Not found"})
             # Browsers can't send this header cross-site without a preflight we never answer
             if self.headers.get("X-Dashboard") != "1":
                 return self._json(403, {"error": "Missing request header"})
             if path == "/api/tv/pair":
                 return self.pair()
+            if path in ("/api/remote", "/api/remote/state", "/api/remote/control"):
+                try:
+                    data = self.body()
+                except ValueError as e:
+                    return self._json(400, {"error": str(e)})
+                if not isinstance(data, dict):
+                    return self._json(400, {"error": "Request body must be an object"})
+                if path == "/api/remote/state":            # the screen says which page it's on
+                    if not self.tv():
+                        return self._json(401, {"error": "Only a screen can report its page."})
+                    sid = app.screen_id(self.screen_key())
+                    if str(data.get("page")) in {p["id"] for p in app.pages_for(app.device_by_id(sid))}:
+                        app.remote.page[sid] = str(data["page"])
+                    return self._json(200, {"ok": True})
+                if path == "/api/remote/control":          # a tablet (a keyed screen) controlling another screen
+                    if not self.tv():
+                        return self._json(401, {"error": "Only a screen can control the others."})
+                    if not on_home_network(self.ip):
+                        return self._json(403, {"error": "Connect to the home Wi-Fi to use the remote."})
+                    me, target = app.screen_id(self.screen_key()), str(data.get("screen", ""))
+                    if target == me or target not in {x["id"] for x in app.screens_for(me)}:
+                        return self._json(400, {"error": "Pick another screen to control."})
+                    if not app.remote_limit.allow(f"s:{target}", f"c:{me}"):
+                        return self._json(429, {"error": "Slow down a little."})
+                    try:
+                        return self._json(200, app.remote_action(target, data.get("action")))
+                    except ValueError as e:
+                        return self._json(400, {"error": str(e)})
+                sid, code = str(data.get("s", "")), str(data.get("c", ""))
+                problem = self.remote_problem(sid, code)
+                if problem:
+                    return problem
+                if not app.remote_limit.allow(f"s:{sid}", f"ip:{self.ip}"):
+                    return self._json(429, {"error": "Slow down a little."})
+                try:
+                    return self._json(200, app.remote_action(sid, data.get("action")))
+                except ValueError as e:
+                    return self._json(400, {"error": str(e)})
             if path == "/admin/api/photos/upload":
                 return self.upload(urllib.parse.parse_qs(url.query).get("name", [""])[0])
             try:
@@ -2368,7 +2905,7 @@ def make_handler(app: App):
                 asleep = "asleep" if app.sleep_now()["asleep"] else "awake"
                 return self._send(200, f"{app.screen_url()}\n{app.screen_nonce}\n{asleep}\n".encode(), "text/plain; charset=utf-8")
             if name == "photos":
-                return self._json(200, {"photos": app.photos()})
+                return self._json(200, {"photos": app.photo_sample()})
             if name == "route":
                 try:
                     return self._json(200, app.route_for((q.get("to") or [""])[0], (q.get("arrive") or [None])[0]))
@@ -2490,7 +3027,16 @@ def make_handler(app: App):
                 code, obj = app.assistant_call("POST", "/" + name.split("/", 1)[1], data)
                 return self._json(code, obj)
             if name == "tv/layout":
-                app.set_tv_layout(str(data.get("id", "")), data.get("layout"))
+                app.set_tv_page(str(data.get("id", "")), str(data.get("page") or "home"), data.get("layout"))
+                return self._json(200, {"settings": public_settings(app.config)})
+            if name == "remote/new-codes":
+                app.new_remote_codes()
+                return self._json(200, {"settings": public_settings(app.config)})
+            if name == "tv/remote":
+                app.set_tv_remote(str(data.get("id", "")), data.get("remote") or {})
+                return self._json(200, {"settings": public_settings(app.config)})
+            if name == "tv/page-visible":
+                app.set_tv_page_visible(str(data.get("id", "")), str(data.get("page", "")), bool(data.get("visible")))
                 return self._json(200, {"settings": public_settings(app.config)})
             if name == "tv/revoke":
                 app.revoke_tv_key(str(data.get("id", "")))
@@ -2513,7 +3059,8 @@ def make_handler(app: App):
                     p.unlink()
                 except OSError as e:
                     return self._json(400, {"error": f"Couldn't delete it: {e.strerror}"})
-                return self._json(200, {"photos": app.photos()})
+                app.photos_changed()
+                return self._json(200, {"photos": app.photo_sample()})
             if name.startswith("test/"):
                 return self._json(200, app.test(name[5:], data))
             return self._json(404, {"error": "Not found"})
@@ -2536,7 +3083,8 @@ def make_handler(app: App):
                 (folder / safe).write_bytes(body)
             except OSError as e:
                 return self._json(400, {"error": f"Couldn't save to {folder}: {e.strerror}"})
-            return self._json(200, {"name": safe, "photos": app.photos()})
+            app.photos_changed()
+            return self._json(200, {"name": safe, "photos": app.photo_sample()})
 
         def static(self, path: str):
             rel = urllib.parse.unquote(path).lstrip("/") or "index.html"

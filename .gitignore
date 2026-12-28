@@ -16,3 +16,5 @@ __pycache__/
 *.tar.gz
 *.img.gz
 *.sha256
+
+.superpowers/

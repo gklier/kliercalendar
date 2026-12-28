@@ -1,4 +1,4 @@
-/* Family Dashboard settings page. Talks to /admin/api/* on the Pi. */
+/* Family Dashboard settings page. Talks to /admin/api/* on the dashboard server. */
 (function () {
   "use strict";
 
@@ -26,7 +26,7 @@
     try {
       r = await fetch(`api/${path}`, opts);
     } catch (_) {
-      throw new Error("The dashboard server isn't answering. Check that the Pi is on.");
+      throw new Error("The dashboard server isn't answering. Check that it's running (Portainer, the family-dashboard stack).");
     }
     const data = await r.json().catch(() => ({}));
     if (r.status === 401 && path !== "login" && path !== "password") { showGate(); throw new Error("Sign in again"); }
@@ -46,8 +46,9 @@
   function keyDialog(name, key) {
     const server = location.origin;
     const items = [
-      ["Fire TV, tablet or any browser", "Open this address on the screen, then leave it up.", `${server}/tv#k=${key}`],
-      ["Raspberry Pi", "Run this on the Pi.", `cd ~/family-dashboard && sudo DASHBOARD_SERVER=${server} DASHBOARD_TV_KEY=${key} ./pi/install-display.sh`],
+      ["Fire TV or any browser", "Open this address on the screen, then leave it up.", `${server}/tv#k=${key}`],
+      ["A tablet (the companion)", "Open this on an iPad or Android tablet for the touch companion: at a glance, the TVs, the cameras.", `${server}/tv#k=${key}&next=/tablet`],
+      ["Raspberry Pi", "Run this on the Pi.", `cd ~/kliercalendar && sudo DASHBOARD_SERVER=${server} DASHBOARD_TV_KEY=${key} ./pi/install-display.sh`],
       ["The key alone", "For anything else.", key],
     ];
     const dlg = document.createElement("dialog");
@@ -104,7 +105,7 @@
     gate.innerHTML = `
       <form id="gate-form">
         <h1>${setup ? "Create a password" : "Family Dashboard"}</h1>
-        <p>${setup ? "This protects the settings, calendar links and keys on the Pi. Anyone on your Wi-Fi can reach this page, so pick something the kids won't guess." : "Sign in to change what the TV shows."}</p>
+        <p>${setup ? "This protects the settings, calendar links and keys on the dashboard server. Anyone on your Wi-Fi can reach this page, so pick something the kids won't guess." : "Sign in to change what the TV shows."}</p>
         <input id="pw" type="password" aria-label="Password" autocomplete="${setup ? "new-password" : "current-password"}" placeholder="Password" required minlength="${setup ? 8 : 1}">
         ${setup ? `<input id="pw2" type="password" autocomplete="new-password" placeholder="Type it again" aria-label="Type the password again" required>` : ""}
         <button class="primary" type="submit">${setup ? "Create password" : "Sign in"}</button>
@@ -221,6 +222,12 @@
 
   // ---------- On the TV ----------
 
+  const MINUTES = [[0, "Never"], [1, "1 minute"], [2, "2 minutes"], [5, "5 minutes"], [10, "10 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"]];
+  function minuteOptions(cur, same) {
+    return (same ? `<option value="" ${cur === undefined ? "selected" : ""}>Same as every screen</option>` : "")
+      + MINUTES.map(([v, l]) => `<option value="${v}" ${cur === v ? "selected" : ""}>${l}</option>`).join("");
+  }
+
   function sourceState(key, label) {
     const s = status.sources[key];
     if (s.ok) return `<span class="state good">${label} updated ${ago(s.fetchedAt)}</span>`;
@@ -241,14 +248,14 @@
     const broken = cals.filter((c) => c.ok === false).length;
     page.innerHTML = `
       <h1>On the TV</h1>
-      <p class="lede">A live copy of what the TV shows, and a button to reload it.</p>
+      <p class="lede">What the TV shows right now, the connections it draws on, its pages and the phone remote.</p>
 
       <div class="preview" id="preview"><iframe src="/?mode=live" title="Preview of the family dashboard" loading="lazy"></iframe></div>
       <p class="caption">A live copy of what the TV shows.</p>
 
-      <p class="hint" id="sleep-line">${FD.sleepLine ? FD.sleepLine() : ""}</p>
-      <p class="hint" id="switch-note">${status.screen.kiosk
-        ? "Reloading restarts the TV's browser. It takes about 15 seconds."
+      <p class="hint">${FD.sleepLine()}</p>
+      <p class="hint">${status.screen.kiosk
+        ? "Reloading restarts the Raspberry Pi's browser. It takes about 15 seconds. Fire TVs and tablets reload themselves when settings change."
         : "The TV launcher isn't running yet, so the TV won't change until it has been installed on the Pi."}</p>
 
       <div class="expert-only">
@@ -267,9 +274,36 @@
 
       <div class="savebar"><button class="secondary" id="reload" type="button">Reload the TV</button><span class="msg" id="reload-msg" role="status"></span></div>
 
+      <h2>Pages</h2>
+      <p class="hint" style="margin-top:0">What the phone remote (and page rotation) can switch between. Home is always on. A page with nothing to show, such as Cameras with no cameras chosen, is skipped by itself. Arrange each one under <a href="#layout">Layout</a>.</p>
+      <div class="group" id="pagelist">${[["calendar", "Calendar", "The calendar alone, four weeks"], ["weather", "Weather", "The weather and drive times, large"],
+        ["cameras", "Cameras", "All the cameras, large"], ["photos", "Photos", "A shuffled slideshow from the photo folder"], ["stocks", "Stocks", "A tile per ticker with today's price line"]]
+        .map(([id, name, sub]) => `<div class="item"><label for="pg-${id}">${name}</label>
+          <label class="show"><input type="checkbox" id="pg-${id}" data-page="${id}" ${(settings.pages || {})[id] && settings.pages[id].visible === false ? "" : "checked"}> Show</label>
+          <span class="sub">${sub}</span></div>`).join("")}</div>
+
+      <h2>Phone remote</h2>
+      <p class="hint" style="margin-top:0">A small QR code on each screen opens a remote on any phone on the home Wi-Fi: switch pages, show a camera full screen, wake the screen. The code changes every day.</p>
+      <div class="group">
+        <div class="item"><label for="rm-qr">QR code on the screens</label><label class="show"><input type="checkbox" id="rm-qr" ${settings.remote.qr ? "checked" : ""}> Show it</label></div>
+        <div class="item"><label for="rm-idle">Back to the first page after</label>
+          <select id="rm-idle">${minuteOptions(settings.remote.idle_minutes)}</select>
+          <span class="sub">How long a screen stays on a page someone chose with the remote.</span></div>
+        <div class="item"><label for="rm-rotate">Rotate pages every</label>
+          <select id="rm-rotate">${minuteOptions(settings.remote.rotate_minutes)}</select>
+          <span class="sub">Turns through the pages by itself while nobody is using the remote.</span></div>
+        <div class="item expert-only"><label for="rm-addr">Address phones use</label>
+          <input id="rm-addr" type="text" inputmode="url" value="${esc(settings.remote.phone_address || "")}" placeholder="Leave empty to use the screen's own address">
+          <span class="sub">Only needed if phones can't open the code's link, such as a Pi showing the dashboard from the server on itself.</span></div>
+        <div class="item expert-only"><span class="label">Codes</span>
+          <div class="inline"><button type="button" class="secondary" id="rm-new">New remote codes</button></div>
+          <span class="sub">Every phone that scanned a code before has to scan again.</span></div>
+      </div>
+      <div class="savebar"><button type="button" class="primary" id="rm-save">Save remote settings</button><span class="msg" id="rm-msg" role="status"></span></div>
+
       <div class="expert-only">
       <h2>More screens (TV keys)</h2>
-      <p class="hint">The Pi on this machine needs nothing. Any other screen, such as a Fire TV, a second Pi or a tablet, gets its own key. Each key works on its own, so adding one never stops another.</p>
+      <p class="hint">${status.info && status.info.offsite ? "Every screen" : "The Pi on this machine needs nothing. Any other screen"}, such as a Fire TV, a Pi or a tablet, gets its own key. Each key works on its own, so adding one never stops another.</p>
       <div class="group" id="tvkeys"></div>
       <div class="group">
         <div class="item"><span class="label">Add a screen</span>
@@ -284,8 +318,23 @@
       $("#tvkeys").innerHTML = list.length ? list.map((d) => `
         <div class="item"><span class="label">${esc(d.name)}</span>
           <span class="state good">Working${d.made ? ", made " + esc(d.made) : ""}</span>
-          <div class="inline"><button class="secondary" type="button" data-stop="${esc(d.id)}">Stop this key</button></div></div>`).join("")
-        : `<div class="item"><span class="label">No keys yet</span><span class="state">Not needed for the Pi on this machine.</span></div>`;
+          <div class="inline" data-dev="${esc(d.id)}">
+            <label class="tfield">QR code<select class="dev-qr">
+              <option value="" ${d.remote.qr === undefined ? "selected" : ""}>Same as every screen</option>
+              <option value="1" ${d.remote.qr === true ? "selected" : ""}>Show</option>
+              <option value="0" ${d.remote.qr === false ? "selected" : ""}>Hide</option></select></label>
+            <label class="tfield">Rotate pages<select class="dev-rotate">${minuteOptions(d.remote.rotate_minutes, true)}</select></label>
+            <button class="secondary" type="button" data-stop="${esc(d.id)}">Stop this key</button></div></div>`).join("")
+        : `<div class="item"><span class="label">No keys yet</span><span class="state">${status.info && status.info.offsite ? "Make one for each screen." : "Not needed for the Pi on this machine."}</span></div>`;
+      $("#tvkeys").querySelectorAll("[data-dev] select").forEach((sel) => sel.onchange = async () => {
+        const row = sel.closest("[data-dev]");
+        const qr = $(".dev-qr", row).value, rot = $(".dev-rotate", row).value;
+        try {
+          settings = (await api("tv/remote", { id: row.dataset.dev, remote: {
+            qr: qr === "" ? null : qr === "1", rotate_minutes: rot === "" ? null : Number(rot) } })).settings;
+          toast("Saved for this screen.");
+        } catch (err) { toast(err.message); }
+      });
       $("#tvkeys").querySelectorAll("[data-stop]").forEach((b) => b.onclick = async () => {
         if (!confirm("Stop this key? The screen using it stops showing the dashboard. Other screens are not affected.")) return;
         try {
@@ -298,8 +347,34 @@
     };
     drawKeys();
 
+    $("#pagelist").onchange = async (e) => {
+      const id = e.target.dataset && e.target.dataset.page;
+      if (!id) return;
+      try {
+        settings = (await api("settings", { pages: { [id]: { visible: e.target.checked } } })).settings;
+        toast(e.target.checked ? "Page shown. The screens update within a minute." : "Page hidden. The screens update within a minute.");
+      } catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+    };
+
+    $("#rm-save").onclick = async () => {
+      const msg = $("#rm-msg");
+      try {
+        settings = (await api("settings", { remote: { qr: $("#rm-qr").checked, idle_minutes: Number($("#rm-idle").value),
+          rotate_minutes: Number($("#rm-rotate").value), phone_address: $("#rm-addr").value.trim() } })).settings;
+        msg.className = "msg"; msg.textContent = "Saved. The screens update within a minute.";
+      } catch (err) { msg.className = "msg bad"; msg.textContent = err.message; }
+    };
+    $("#rm-new").onclick = async () => {
+      if (!confirm("Make new remote codes? Every phone has to scan the code on the TV again.")) return;
+      try { settings = (await api("remote/new-codes", {})).settings; toast("New codes made. The screens show them within a minute."); }
+      catch (err) { toast(err.message); }
+    };
+
     const frame = $("#preview iframe");
-    const fitFrame = () => { if (frame) frame.style.transform = `scale(${$("#preview").clientWidth / 1920})`; };
+    const fitFrame = () => {
+      if (!frame || !frame.isConnected) return removeEventListener("resize", fitFrame);    // left this page
+      frame.style.transform = `scale(${$("#preview").clientWidth / 1920})`;
+    };
     fitFrame();
     addEventListener("resize", fitFrame);
 
@@ -716,7 +791,7 @@
           <div class="item"><label for="sname">Name on the TV</label><input id="sname" type="text" value="${esc(t.station_name)}" maxlength="60"></div>
           <div class="item"><label for="ut">Temperature</label><select id="ut">${opt("f", t.units.temp, "Fahrenheit")}${opt("c", t.units.temp, "Celsius")}</select></div>
           <div class="item"><label for="uw">Wind</label><select id="uw">${opt("mph", t.units.wind, "mph")}${opt("kph", t.units.wind, "km/h")}${opt("mps", t.units.wind, "m/s")}${opt("kts", t.units.wind, "knots")}</select></div>
-          <div class="item"><label for="ur">Rain</label><select id="ur">${opt("in", t.units.precip, "Inches")}${opt("mm", t.units.precip, "Millimetres")}</select></div>
+          <div class="item"><label for="ur">Rain</label><select id="ur">${opt("in", t.units.precip, "Inches")}${opt("mm", t.units.precip, "Millimeters")}</select></div>
         </div>
         <details>
           <summary>Where to find these</summary>

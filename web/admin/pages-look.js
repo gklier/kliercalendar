@@ -128,7 +128,8 @@
             <div class="group">
               <div class="item"><label for="tz">Time zone</label><input id="tz" type="text" value="${esc(FD.settings.timezone)}"><span class="sub">The household's time zone, like America/Chicago or Europe/London. Sunrise, schedules and the calendar use it.</span></div>
               <div class="item"><label for="pfolder">Photo folder</label><input id="pfolder" type="text" value="${esc(FD.settings.photos.folder)}" placeholder="The dashboard's own photo folder">
-                <span class="sub">Leave empty to use the photos added above. To use another folder on the machine that runs the dashboard, enter its full path.</span></div>
+                <span class="sub">Leave empty to use the photos added above. To use another folder, such as a photo share on a NAS that the server can see, enter its full path. Photos in its subfolders are included, and they come round in a shuffled order.</span>
+                ${FD.status && FD.status.photoProblem ? `<p class="notice">${esc(FD.status.photoProblem)}</p>` : ""}</div>
               <div class="item"><label for="perf">Glass effect</label>
                 <select id="perf"><option value="auto" ${d.perf === "auto" ? "selected" : ""}>Automatic</option><option value="lite" ${d.perf === "lite" ? "selected" : ""}>Off (smoother on small boards)</option><option value="full" ${d.perf === "full" ? "selected" : ""}>On</option></select>
                 <span class="sub">Automatic turns the blur off by itself on boards with 1 GB of memory or less, or if the screen can't keep up.</span></div>

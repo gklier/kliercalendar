@@ -16,14 +16,14 @@
     const info = FD.status.info || {};
     page.innerHTML = `
       <h1>Backup &amp; recovery</h1>
-      <p class="lede">What to keep, and how to get the TV back if something breaks. There are two machines, and only one of them holds anything that can't be replaced.</p>
+      <p class="lede">What to keep, and how to get the TV back if something breaks. Only the dashboard server holds anything that can't be replaced; every screen can be set up again in minutes.</p>
 
       <h2>What lives where</h2>
       <div class="group"><table class="tbl">
         <thead><tr><th>Machine</th><th>Holds</th><th>If it's lost</th></tr></thead>
         <tbody>
           <tr><td><b>The dashboard server</b></td><td>Every setting, the Google, weather, maps and stock keys, the settings password, uploaded photos and the Maps usage counter, all in one data folder (<code>${esc(info.dataDir || "/data")}</code> on the server).</td><td><b>Back this up.</b> It can't be recreated.</td></tr>
-          <tr><td><b>The TV (Raspberry Pi)</b></td><td>Only the program that shows the page, plus a small launcher file with the address of the server and its TV key.</td><td>Reinstall in about ten minutes. Nothing is lost.</td></tr>
+          <tr><td><b>The screens</b> (Raspberry Pi, Fire TV, tablet)</td><td>Nothing but the address of the server and the screen's TV key. The Pi also has the small program that shows the page.</td><td>Open the address from On the TV again, or reinstall the Pi in about ten minutes. Nothing is lost.</td></tr>
         </tbody></table></div>
 
       <h2>1. Back up the server's data</h2>
@@ -102,6 +102,8 @@ sudo reboot</code></pre></li>
         <dd>One Python process using only the standard library's HTTP server, plus two small packages for reading calendars (<code>icalendar</code>, <code>recurring-ical-events</code>). It keeps every key private, fetches and caches the data, serves the TV page and this settings site, and answers a few JSON endpoints. It normally runs in a container limited to 200 MB, as an unprivileged user, with no database: settings are one JSON file.</dd>
         <dt>The TV</dt>
         <dd>A Raspberry Pi 4 running Raspberry Pi OS Lite. A systemd service starts <i>cage</i> (a single-window Wayland compositor) and Chromium in kiosk mode, started by a launcher script. The launcher asks the server every 5 seconds which page to show and whether the screen should be asleep, and restarts the browser or switches the screen to match. If the server can't be reached it shows a waiting page and keeps trying.</dd>
+        <dt>Other screens</dt>
+        <dd>A Fire TV, another browser or a tablet opens <code>/tv</code> with its own TV key, which it keeps; the tablet companion lives at <code>/tablet</code>. Each screen can have its own layout and pages. Phones on the home Wi-Fi scan a screen's QR code for the remote at <code>/remote</code>; its code changes daily.</dd>
         <dt>Settings (this site)</dt>
         <dd>Served by the same process under <code>/admin/</code>. It never holds secrets: the server returns only "set or not" for every key and password.</dd>
       </dl></div>
@@ -180,7 +182,7 @@ sudo reboot</code></pre></li>
       ${box(10, 242, 190, 56, "Yahoo Finance", ["quotes and search, no key"])}
       ${box(290, 60, 230, 190, "Dashboard server", ["one container, Python", "caches every source", "keeps all keys private", "/data: settings, photos,", "usage counters"], "core")}
       ${box(580, 30, 195, 96, "The TV", ["Raspberry Pi, cage + Chromium", "launcher polls the server"])}
-      ${box(580, 170, 195, 70, "Browsers", ["settings at /admin/"])}
+      ${box(580, 170, 195, 70, "Other screens", ["Fire TV, tablet, phone remote", "settings at /admin/"])}
       <g class="ln"><path d="M200 48 L290 100"/><path d="M200 122 L290 130"/><path d="M200 196 L290 160"/><path d="M200 270 L290 200"/></g>
       <g class="ln dash"><path d="M580 78 L520 110"/><path d="M580 205 L520 190"/></g>
       <text x="105" y="326" class="s">Outbound HTTPS only</text>

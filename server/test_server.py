@@ -73,6 +73,9 @@ class FakeYahoo:
     PRICES = {"AAPL": (230.1, 227.48), "SPY": (590.0, 597.4), "BRK-B": (570.0, 571.72), "^IXIC": (22617.73, 23882.10),
               "AIVSX": (60.72, 63.25), "BTC-USD": (61134.67, 60086.0)}
     calls: list = []
+    history_calls: list = []
+    HISTORY = {"AAPL": [228.0, 229.5, 230.1]}
+    history_fails = False
     rate_limited = False
     gate = None                    # a threading.Event the fake waits on, to play a slow Yahoo
     flaky: dict = {}               # symbol -> how many times it fails before it works, like a cold-start hiccup
@@ -96,6 +99,12 @@ class FakeYahoo:
             last, prev = FakeYahoo.PRICES[self.sym]
             return {"lastPrice": last, "previousClose": prev}
 
+        def history(self, period="1d", interval="5m"):
+            FakeYahoo.history_calls.append((self.sym, period, interval))
+            if FakeYahoo.history_fails:
+                raise OSError("connection reset")
+            return {"Close": list(FakeYahoo.HISTORY.get(self.sym, []))}
+
     class Search:
         def __init__(self, q, max_results=8, news_count=0):
             rows = [("AAPL", "Apple Inc.", "EQUITY", "NASDAQ"), ("SAAPL=F", "Apple Inc Stock Futures", "FUTURE", "CME"),
@@ -103,6 +112,15 @@ class FakeYahoo:
                     ("^IXIC", "NASDAQ Composite", "INDEX", "Nasdaq GIDS"), ("not a ticker!", "junk", "EQUITY", ""),
                     ("BTC-USD", "Bitcoin USD", "CRYPTOCURRENCY", "CCC")]
             self.quotes = [{"symbol": a, "shortname": b, "quoteType": c, "exchDisp": d} for a, b, c, d in rows]
+
+
+def wait_for(cond, seconds=5):
+    end = time.time() + seconds
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return False
 
 
 def use_fake_yahoo():
@@ -968,6 +986,25 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(c.call("/admin/api/photos/delete", {"name": name})[1]["photos"], [])
 
 
+    def test_photos_in_subfolders(self):
+        before = server.copy.deepcopy(self.app.config)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for rel in ("a.jpg", "trip/b.JPG", "trip/.hidden/c.jpg", "trip/d.heic", ".e.jpg"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_bytes(b"\xff\xd8\xff\xe0x")
+            try:
+                self.app.save(server.apply_settings(self.app.config, {"photos": {"folder": d}}))
+                self.assertEqual(self.app.photos(), ["a.jpg", "trip/b.JPG"])
+                self.assertTrue(self.app.photo_path("trip/b.JPG").is_file())
+                for bad in ("../x.jpg", "/etc/passwd.jpg", "trip/../../x.jpg", "trip\\b.JPG", "trip/.hidden/c.jpg", "trip/d.heic"):
+                    self.assertIsNone(self.app.photo_path(bad), bad)
+                c = self.signed_in()
+                s, body = c.call("/photos/" + urllib.parse.quote("trip/b.JPG"))
+                self.assertEqual((s, body), (200, b"\xff\xd8\xff\xe0x"))
+            finally:
+                self.app.save(before)
+
 class OffsiteTest(unittest.TestCase):
     """Off-site, the proxy is localhost: localhost earns nothing, the TV key does."""
 
@@ -1051,6 +1088,95 @@ class OffsiteTest(unittest.TestCase):
         self.app.set_tv_layout(ids["Fire TV"], None)                          # back to following the shared one
         self.assertEqual(layout(b), 0)
 
+    def _cams_and_stocks_on(self):
+        return {"ha": {"enabled": True, "url": "http://ha.example:8123", "token": "t" * 40,
+                       "cameras": [{"id": "camera.front", "name": "Front", "motion": []}]},
+                "stocks": {"enabled": True, "symbols": ["AAPL"]}}
+
+    def test_pages_inherit_page_by_page(self):
+        before = server.copy.deepcopy(self.app.config)
+        X = {"version": 1, "widgets": [{"type": "camwall", "x": 0, "y": 0, "w": 900, "h": 600}]}
+        Y = {"version": 1, "widgets": [{"type": "clock", "x": 500, "y": 40, "w": 400, "h": 120}]}
+        Z = {"version": 1, "widgets": [{"type": "camwall", "x": 100, "y": 0, "w": 900, "h": 600}]}
+        W = {"version": 1, "widgets": [{"type": "camwall", "x": 200, "y": 0, "w": 900, "h": 600}]}
+        try:
+            self.app.save(server.apply_settings(self.app.config, {**self._cams_and_stocks_on(), "pages": {"cameras": {"layout": X}}}))
+            a, b = self.app.new_tv_key("A"), self.app.new_tv_key("B")
+            ids = {d["name"]: d["id"] for d in server.public_settings(self.app.config)["tv"]["devices"]}
+            self.app.set_tv_page(ids["A"], "home", Y)
+            pages = lambda key: {p["id"]: p for p in self.app.screen_pages(key)}
+            x = lambda key, pid: pages(key)[pid]["layout"]["widgets"][0]["x"]
+            self.assertEqual(pages(a)["home"]["layout"]["widgets"][0]["x"], 500)
+            self.assertEqual(pages(b)["home"]["layout"], self.app.config["layout"])
+            self.assertEqual((x(a, "cameras"), x(b, "cameras")), (0, 0))
+            self.app.save(server.apply_settings(self.app.config, {"pages": {"cameras": {"layout": Z}}}))
+            self.assertEqual((x(a, "cameras"), x(b, "cameras")), (100, 100))      # the shared page changes both
+            self.app.set_tv_page(ids["A"], "cameras", W)
+            self.assertEqual((x(a, "cameras"), x(b, "cameras")), (200, 100))      # A's own copy changes only A
+            self.app.set_tv_page(ids["A"], "cameras", None)
+            self.assertEqual(x(a, "cameras"), 100)                                # and A follows the shared one again
+            self.app.set_tv_page_visible(ids["A"], "photos", False)
+            self.app.set_tv_page_visible(ids["A"], "stocks", False)
+            self.assertNotIn("stocks", pages(a))
+            self.assertIn("stocks", pages(b))
+            self.assertEqual([p["id"] for p in self.app.screen_pages(b)][:2], ["home", "calendar"])
+            with self.assertRaises(ValueError):
+                self.app.set_tv_page_visible(ids["A"], "home", False)
+        finally:
+            self.app.save(before)
+
+    def test_pages_skip_what_has_no_data(self):
+        before = server.copy.deepcopy(self.app.config)
+        try:
+            ids = [p["id"] for p in self.app.screen_pages(None)]
+            self.assertNotIn("cameras", ids)                                      # no cameras chosen
+            self.assertNotIn("stocks", ids)                                       # stock bar off
+            with tempfile.TemporaryDirectory() as d:
+                self.app.save(server.apply_settings(self.app.config, {"photos": {"folder": d}}))
+                self.assertNotIn("photos", [p["id"] for p in self.app.screen_pages(None)])   # an empty folder
+                (Path(d) / "x.jpg").write_bytes(b"\xff\xd8")
+                self.app.photo_cache = None
+                self.app.screen_pages(None)                                      # starts a walk of the folder in the background
+                self.assertTrue(wait_for(lambda: any(p["id"] == "photos" for p in self.app.screen_pages(None))))
+                photos = next(p for p in self.app.screen_pages(None) if p["id"] == "photos")
+                self.assertEqual(photos["background"], "photos")
+            self.app.save(server.apply_settings(self.app.config, self._cams_and_stocks_on()))
+            ids = [p["id"] for p in self.app.screen_pages(None)]
+            self.assertIn("cameras", ids)
+            self.assertIn("stocks", ids)
+            cal = next(p for p in self.app.screen_pages(None) if p["id"] == "calendar")
+            self.assertEqual(cal["name"], "Calendar")
+            self.assertEqual(next(w for w in cal["layout"]["widgets"] if w["type"] == "calendar")["options"]["days"], 28)
+        finally:
+            self.app.save(before)
+
+    def test_weather_page(self):
+        before = server.copy.deepcopy(self.app.config)
+        try:
+            self.assertNotIn("weather", [p["id"] for p in self.app.screen_pages(None)])      # no weather station yet
+            self.app.save(server.apply_settings(self.app.config, {"tempest": {"station_id": "12345", "token": "t" * 30}}))
+            ids = [p["id"] for p in self.app.screen_pages(None)]
+            self.assertEqual(ids[:3], ["home", "calendar", "weather"])
+            page = next(p for p in self.app.screen_pages(None) if p["id"] == "weather")
+            self.assertEqual(page["name"], "Weather")
+            self.assertIn("weather", [w["type"] for w in page["layout"]["widgets"]])
+            self.app.save(server.apply_settings(self.app.config, {"pages": {"weather": {"visible": False}}}))
+            self.assertNotIn("weather", [p["id"] for p in self.app.screen_pages(None)])     # switched off in Settings
+        finally:
+            self.app.save(before)
+
+    def test_existing_setup_unchanged(self):
+        shared = {"version": 1, "widgets": [{"type": "clock", "x": 0, "y": 0, "w": 300, "h": 100}]}
+        before = server.copy.deepcopy(self.app.config)
+        try:
+            self.app.save(server.apply_settings(self.app.config, {"layout": shared}))
+            cfg = self.app.display_config(None)
+            self.assertEqual(cfg["layout"]["widgets"][0]["x"], 0)
+            self.assertEqual(cfg["pages"][0]["id"], "home")
+            self.assertEqual(cfg["pages"][0]["layout"], cfg["layout"])
+        finally:
+            self.app.save(before)
+
     def test_first_key_becomes_an_ordinary_screen(self):
         cfg = server.deep_merge(server.DEFAULT_CONFIG, {"tv": {"key_hash": server.key_hash("old-key-old-key-old-key")}})
         with tempfile.TemporaryDirectory() as d:
@@ -1059,6 +1185,285 @@ class OffsiteTest(unittest.TestCase):
             store = server.Store(path)
         self.assertEqual(store.data["tv"]["key_hash"], "")
         self.assertEqual([d["id"] for d in store.data["tv"]["devices"]], ["first"])
+
+    # --- the phone remote
+
+    def remote_post(self, body, forwarded=None):
+        headers = {"X-Dashboard": "1", "Content-Type": "application/json"}
+        if forwarded:
+            headers["X-Forwarded-For"] = forwarded
+        req = urllib.request.Request(self.base + "/api/remote", data=json.dumps(body).encode(), headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def open_stream(self, key):
+        """Read a screen's remote stream in the background; returns the list its events are appended to."""
+        events = []
+        old, server.REMOTE_HEARTBEAT = server.REMOTE_HEARTBEAT, 1     # a quick keep-alive, so closing the stream is quick
+        self.addCleanup(setattr, server, "REMOTE_HEARTBEAT", old)
+        req = urllib.request.Request(self.base + "/api/remote/stream", headers={"Authorization": f"Bearer {key}"})
+        resp = urllib.request.urlopen(req, timeout=15)
+        self.addCleanup(resp.close)
+
+        def read():
+            name = ""
+            try:
+                for raw in resp:
+                    line = raw.decode().strip()
+                    if line.startswith("event:"):
+                        name = line[6:].strip()
+                    elif line.startswith("data:") and name != "ping":       # keep-alives aren't actions
+                        events.append(json.loads(line[5:]))
+                    elif not line:
+                        name = ""
+            except Exception:  # noqa: BLE001 — closed at the end of the test
+                pass
+        threading.Thread(target=read, daemon=True).start()
+        return events
+
+    def screens(self):
+        a, b = self.app.new_tv_key("A"), self.app.new_tv_key("B")
+        ids = {d["name"]: d["id"] for d in server.public_settings(self.app.config)["tv"]["devices"]}
+        return a, b, ids["A"], ids["B"]
+
+    def test_remote_codes(self):
+        self.app.new_tv_key("A")
+        sid = server.public_settings(self.app.config)["tv"]["devices"][0]["id"]
+        tz = self.app.tz
+        noon = dt.datetime(2026, 12, 26, 12, 0, tzinfo=tz)
+        today, yesterday = self.app.remote_code(sid, noon.date()), self.app.remote_code(sid, noon.date() - dt.timedelta(days=1))
+        self.assertRegex(today, r"^[a-z2-7]{10}$")
+        self.assertTrue(self.app.remote_code_ok(sid, today, noon))
+        self.assertFalse(self.app.remote_code_ok(sid, yesterday, noon))
+        self.assertTrue(self.app.remote_code_ok(sid, yesterday, noon.replace(hour=2, minute=59)))     # just after midnight
+        self.assertFalse(self.app.remote_code_ok(sid, yesterday, noon.replace(hour=3, minute=1)))
+        self.assertFalse(self.app.remote_code_ok(sid, self.app.remote_code(sid, noon.date() + dt.timedelta(days=1)), noon))
+        self.assertFalse(self.app.remote_code_ok("someone-else", today, noon))
+        self.app.new_remote_codes()
+        self.assertFalse(self.app.remote_code_ok(sid, today, noon))                                 # new codes: the old one stops
+        self.assertNotIn("secret", json.dumps(server.public_settings(self.app.config)["remote"]))
+
+    def test_remote_actions_reach_only_that_screen(self):
+        a, b, sa, sb = self.screens()
+        self.app.save(server.apply_settings(self.app.config, {
+            "ha": {"enabled": True, "url": "http://ha.example:8123", "token": "t" * 40,
+                   "cameras": [{"id": "camera.front", "name": "Front", "motion": []}]}}))
+        cfg = json.loads(self.get("/api/config", {"Authorization": f"Bearer {a}"})[1])
+        code = cfg["remote"]["code"]
+        self.assertEqual(cfg["remote"]["screen"], sa)
+        self.assertIn(f"/remote#s={sa}&c={code}", cfg["remote"]["url"])
+        ev_a, ev_b = self.open_stream(a), self.open_stream(b)
+        time.sleep(0.3)
+        s, r = self.remote_post({"s": sa, "c": code, "action": "next"})
+        self.assertEqual(s, 200, r)
+        self.assertTrue(wait_for(lambda: ev_a), "screen A should hear the action")
+        self.assertEqual(ev_a[0]["action"], "next")
+        time.sleep(1)
+        self.assertEqual(ev_b, [])                                                # never screen B
+        self.assertEqual(self.remote_post({"s": sa, "c": code, "action": "page:photos"})[0], 400)   # no photos: no Photos page
+        self.assertEqual(self.remote_post({"s": sa, "c": code, "action": "camera:camera.unknown"})[0], 400)
+        self.assertEqual(self.remote_post({"s": sa, "c": code, "action": "camera:camera.front"})[0], 200)
+        self.assertEqual(self.remote_post({"s": sa, "c": "wrongcode00", "action": "next"})[0], 403)
+        s, r = self.remote_post({"s": sa, "c": code, "action": "next"}, forwarded="8.8.8.8")
+        self.assertEqual((s, r.get("error")), (403, "Connect to the home Wi-Fi to use the remote."))
+        s, info = self.get(f"/api/remote/info?s={sa}&c={code}")
+        info = json.loads(info)
+        self.assertEqual((s, info["screen"]), (200, "A"))
+        self.assertEqual([p["id"] for p in info["pages"]][:2], ["home", "calendar"])
+        self.assertEqual(info["cameras"], [{"id": "camera.front", "name": "Front"}])
+        for leak in ("layout", "url", "address", "token", "snapshot", "events", "secret"):
+            self.assertNotIn(f'"{leak}"', json.dumps(info))
+        self.assertEqual(self.remote_post({"s": sa, "c": code, "action": "wake"})[0], 200)
+        sl = self.app.sleep_now()
+        self.assertFalse(sl["asleep"])
+        until = dt.datetime.fromisoformat(sl["change"])
+        self.assertLess(abs((until - dt.datetime.now(self.app.tz)).total_seconds() - 1800), 60)   # awake for 30 minutes
+
+    def test_remote_rate_limit(self):
+        a, b, sa, sb = self.screens()
+        code = self.app.remote_code(sa, dt.datetime.now(self.app.tz).date())
+        codes = [self.remote_post({"s": sa, "c": code, "action": "next"})[0] for _ in range(11)]
+        self.assertEqual(codes[:10], [200] * 10)
+        self.assertEqual(codes[10], 429)
+
+    def test_remote_late_delivery(self):
+        a, b, sa, sb = self.screens()
+        code = self.app.remote_code(sa, dt.datetime.now(self.app.tz).date())
+        self.remote_post({"s": sa, "c": code, "action": "prev"})
+        time.sleep(1)
+        ev = self.open_stream(a)
+        self.assertTrue(wait_for(lambda: ev), "a stream that connects within 5 s gets it")
+        self.assertEqual(ev[0]["action"], "prev")
+        self.remote_post({"s": sb, "c": self.app.remote_code(sb, dt.datetime.now(self.app.tz).date()), "action": "next"})
+        time.sleep(6)
+        ev_b = self.open_stream(b)
+        time.sleep(1)
+        self.assertEqual(ev_b, [])                                                # too late: dropped, never replayed later
+
+    def test_photos_skip_nas_system_folders(self):
+        before = server.copy.deepcopy(self.app.config)
+        with tempfile.TemporaryDirectory() as d:
+            for rel in ("2024/a.jpg", "2024/@eaDir/a.jpg/SYNOPHOTO_THUMB_XL.jpg", "#recycle/old.jpg", "@tmp/x.jpg"):
+                (Path(d) / rel).parent.mkdir(parents=True, exist_ok=True)
+                (Path(d) / rel).write_bytes(b"\xff\xd8")
+            try:
+                self.app.save(server.apply_settings(self.app.config, {"photos": {"folder": d}}))
+                self.assertEqual(self.app.photos(), ["2024/a.jpg"])
+                self.assertIsNone(self.app.photo_path("#recycle/old.jpg"))
+            finally:
+                self.app.save(before)
+
+    def test_photo_folder_it_cannot_open(self):
+        before = server.copy.deepcopy(self.app.config)
+        with tempfile.TemporaryDirectory() as d:
+            locked = Path(d) / "pictures"
+            (locked / "2024").mkdir(parents=True)
+            (locked / "2024" / "a.jpg").write_bytes(b"\xff\xd8")
+            locked.chmod(0)                                           # like a NAS share the container's user isn't let into
+            try:
+                self.app.save(server.apply_settings(self.app.config, {"photos": {"folder": str(locked)}}))
+                self.assertEqual(self.app.photos(), [])
+                self.assertIn("isn't allowed to open", self.app.photo_problem or "")
+                self.app.photo_cache = None
+                self.app.cached_photos()
+                self.assertTrue(wait_for(lambda: "isn't allowed to open" in (self.app.status().get("photoProblem") or "")))
+                locked.chmod(0o755)
+                self.assertEqual(self.app.photos(), ["2024/a.jpg"])
+                self.assertIsNone(self.app.photo_problem)
+            finally:
+                locked.chmod(0o755)
+                self.app.save(before)
+
+    def test_settings_status_never_walks_the_photo_folder(self):
+        real = self.app.photos
+        self.app.photos = lambda: (time.sleep(2), ["a.jpg"])[1]
+        try:
+            self.app.photo_cache = (time.time(), ["x.jpg", "y.jpg"])
+            t0 = time.time()
+            st = self.app.status()
+            self.assertLess(time.time() - t0, 0.5)                    # a NAS library takes minutes to walk
+            self.assertEqual(st["photos"], 2)
+        finally:
+            self.app.photos = real
+            self.app.photo_cache = None
+
+    def test_photo_list_never_blocks_a_request(self):
+        slow_done = threading.Event()
+
+        def slow():
+            time.sleep(1.5)
+            slow_done.set()
+            return ["a.jpg"]
+        real = self.app.photos
+        self.app.photos = slow
+        try:
+            self.app.photo_cache = None
+            t0 = time.time()
+            ids = [p["id"] for p in self.app.screen_pages(None)]
+            self.assertLess(time.time() - t0, 0.5)                    # answered at once, while the NAS is walked
+            self.assertNotIn("photos", ids)                           # nothing known yet
+            self.assertTrue(slow_done.wait(5))
+            self.assertTrue(wait_for(lambda: "photos" in [p["id"] for p in self.app.screen_pages(None)]))
+        finally:
+            self.app.photos = real
+
+    def test_remote_events_are_stamped_and_pings_named(self):
+        a, b, sa, sb = self.screens()
+        ev = self.open_stream(a)
+        time.sleep(0.3)
+        self.remote_post({"s": sa, "c": self.app.remote_code(sa, dt.datetime.now(self.app.tz).date()), "action": "next"})
+        self.assertTrue(wait_for(lambda: ev))
+        self.assertLess(abs(ev[0]["t"] - time.time() * 1000), 2000)   # server time in ms, so the TV can drop stale taps
+        req = urllib.request.Request(self.base + "/api/remote/stream", headers={"Authorization": f"Bearer {a}"})
+        old, server.REMOTE_HEARTBEAT = server.REMOTE_HEARTBEAT, 0.3
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                seen = b""
+                while b"event: ping" not in seen and len(seen) < 2000:
+                    seen += r.read1(200)
+            self.assertIn(b"event: ping", seen)                       # a named event the TV can see, unlike a comment
+        finally:
+            server.REMOTE_HEARTBEAT = old
+
+    def test_big_photo_library(self):
+        names = [f"y{i // 100}/p{i}.jpg" for i in range(1000)]
+        self.app.photo_cache = (time.time(), names)
+        self.app.photo_walk_seconds = 0.1
+        key = self.app.new_tv_key("A")
+        got = json.loads(self.get("/api/photos", {"Authorization": f"Bearer {key}"})[1])["photos"]
+        self.assertEqual(len(got), 300)                          # a random handful from the whole library, not all of it
+        self.assertEqual(len(set(got)), 300)
+        self.assertTrue(set(got) <= set(names))
+        again = json.loads(self.get("/api/photos", {"Authorization": f"Bearer {key}"})[1])["photos"]
+        self.assertNotEqual(sorted(got), sorted(again))          # a different handful next time
+        self.app.photo_cache = (time.time(), names[:40])
+        self.assertEqual(len(json.loads(self.get("/api/photos", {"Authorization": f"Bearer {key}"})[1])["photos"]), 40)
+
+    def test_slow_photo_walks_are_rare(self):
+        calls = []
+        real = self.app.photos
+        self.app.photos = lambda: calls.append(1) or ["a.jpg"]
+        try:
+            self.app.photo_cache = (time.time() - 120, ["a.jpg"])
+            self.app.photo_walk_seconds = 300                    # the last walk of the NAS took five minutes
+            self.app.cached_photos()
+            time.sleep(0.3)
+            self.assertEqual(calls, [])                          # two minutes old is fine for a library that slow
+            self.app.photo_walk_seconds = 0.2
+            self.app.cached_photos()
+            self.assertTrue(wait_for(lambda: calls))             # a quick folder is checked again every minute
+        finally:
+            self.app.photos = real
+
+    def tablet_call(self, method, path, key, body=None, headers=None, dash=True):
+        h = {"Authorization": f"Bearer {key}"} if key else {}
+        if body is not None:
+            h["Content-Type"] = "application/json"
+            if dash:
+                h["X-Dashboard"] = "1"
+        h.update(headers or {})
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode() if body is not None else None, headers=h, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_tablet_controls_other_screens(self):
+        tablet, tv, st, sv = self.screens()
+        self.app.new_tv_key("Another tablet")                                   # never listens for the remote
+        self.assertEqual(self.tablet_call("GET", "/api/remote/screens", tablet)[1]["screens"], [])   # no TV has connected yet
+        ev = self.open_stream(tv)
+        time.sleep(0.3)
+        s, r = self.tablet_call("GET", "/api/remote/screens", tablet)
+        self.assertEqual(s, 200)
+        self.assertEqual([x["id"] for x in r["screens"]], [sv])                 # the TVs that listen, not itself or other tablets
+        self.assertEqual(r["screens"][0]["name"], "B")
+        self.assertEqual(r["screens"][0]["pages"][0]["id"], "home")
+        s, r = self.tablet_call("POST", "/api/remote/control", tablet, {"screen": sv, "action": "next"})
+        self.assertEqual((s, r.get("page")), (200, "calendar"))
+        self.assertTrue(wait_for(lambda: ev))
+        self.assertEqual(ev[0]["action"], "next")
+        self.assertEqual(self.tablet_call("POST", "/api/remote/control", tablet, {"screen": st, "action": "next"})[0], 400)
+        self.assertEqual(self.tablet_call("POST", "/api/remote/control", tablet, {"screen": "nobody", "action": "next"})[0], 400)
+        self.assertEqual(self.tablet_call("GET", "/api/remote/screens", None)[0], 401)
+        self.assertEqual(self.tablet_call("POST", "/api/remote/control", tablet, {"screen": sv, "action": "next"}, dash=False)[0], 403)
+        self.assertEqual(self.tablet_call("POST", "/api/remote/control", tablet, {"screen": sv, "action": "next"},
+                                          headers={"X-Forwarded-For": "8.8.8.8"})[0], 403)
+        codes = [self.tablet_call("POST", "/api/remote/control", tablet, {"screen": sv, "action": "back"})[0] for _ in range(11)]
+        self.assertIn(429, codes)
+
+    def test_tablet_page_is_old_safari_safe(self):
+        for path in ("/tablet", "/tablet/tablet.js", "/tablet/tablet.css"):
+            s, body = self.get(path)
+            self.assertEqual(s, 200, path)
+            if path != "/tablet":
+                text = body.decode()
+                for modern in ("?.", "??", "color-mix", ":has(", "inset:"):
+                    self.assertNotIn(modern, text, f"{path} uses {modern}, which an old iPad's Safari can't read")
 
     def test_lockout_uses_forwarded_address(self):
         self.app.new_tv_key()
@@ -1069,6 +1474,63 @@ class OffsiteTest(unittest.TestCase):
                 urllib.request.urlopen(req)
         self.assertTrue(self.app.sessions.locked_out("client-a"))   # the test client is loopback: a proxy here
         self.assertFalse(self.app.sessions.locked_out("127.0.0.1"))
+
+
+class HASummaryTest(unittest.TestCase):
+    def status_with(self, states):
+        ha = server.HomeAssistant({"enabled": True, "url": "http://ha.example:8123", "token": "t" * 40, "alert_minutes": 10,
+                                   "entities": [{"id": eid, "name": eid.split(".")[1].title()} for eid in states]}, TZ)
+        ha._state = lambda eid: {"entity_id": eid, "state": states[eid], "attributes": {},
+                                 "last_changed": dt.datetime.now(dt.timezone.utc).isoformat()}
+        return ha.status()["summary"]
+
+    def test_unreachable_locks_are_not_all_secure(self):
+        s = self.status_with({"lock.front": "locked", "lock.back": "unavailable", "lock.garage": "unavailable"})
+        self.assertEqual(s["tone"], "warn")
+        self.assertEqual(s["text"], "Not reporting: Back and Garage")
+        self.assertEqual(self.status_with({"lock.front": "locked", "lock.back": "locked"})["text"], "All secure")
+        many = self.status_with({f"lock.l{i}": "unavailable" for i in range(4)})
+        self.assertEqual(many["text"], "Not reporting: L0, L1 and 2 more")
+
+
+class StockSparkTest(unittest.TestCase):
+    def setUp(self):
+        self.real = use_fake_yahoo()
+        self.prices = dict(FakeYahoo.PRICES)
+        FakeYahoo.history_calls, FakeYahoo.history_fails = [], False
+        self.stocks = server.Stocks({"enabled": True, "symbols": ["AAPL"]}, TZ)
+        self.stocks.market_open = lambda: True
+
+    def tearDown(self):
+        server.load_yfinance = self.real
+        FakeYahoo.PRICES = self.prices
+
+    def test_stock_spark(self):
+        q = self.stocks.fetch()["quotes"][0]
+        self.assertEqual(q["spark"], [228.0, 229.5, 230.1])
+        self.assertEqual(FakeYahoo.history_calls, [("AAPL", "1d", "5m")])
+        self.stocks.fetch()
+        self.assertEqual(len(FakeYahoo.history_calls), 1)                 # within 5 minutes: not asked again
+        self.stocks.spark_at["AAPL"] -= 301
+        FakeYahoo.history_fails = True
+        FakeYahoo.PRICES = {**FakeYahoo.PRICES, "AAPL": (231.0, 227.48)}
+        q = self.stocks.fetch()["quotes"][0]
+        self.assertEqual(q["price"], 231.0)                               # the price still updates
+        self.assertEqual(q["spark"], [228.0, 229.5, 230.1])               # and the last good line is kept
+
+    def test_spark_outside_market_hours(self):
+        self.stocks.market_open = lambda: False
+        self.stocks.fetch()
+        self.stocks.spark_at["AAPL"] -= 3600
+        self.stocks.fetch()
+        self.assertEqual(len(FakeYahoo.history_calls), 1)                 # one line for the day, then left alone
+
+    def test_spark_is_capped(self):
+        FakeYahoo.HISTORY = {"AAPL": [float(i) for i in range(150)]}
+        try:
+            self.assertEqual(len(self.stocks.fetch()["quotes"][0]["spark"]), 100)
+        finally:
+            FakeYahoo.HISTORY = {"AAPL": [228.0, 229.5, 230.1]}
 
 
 class MapsBudgetTest(unittest.TestCase):
@@ -1193,6 +1655,38 @@ class SettingsValidationTest(unittest.TestCase):
         self.assertEqual(c["drive"]["fixes"], [{"match": "12 Elm", "use": "35.8, -79.1"}])   # empty rows are dropped
         self.assertEqual(server.coords(" 35.8123 , -79.1034 "), (35.8123, -79.1034))
         self.assertIsNone(server.coords("58 Main St, Raleigh"))
+
+    def test_ready_pages_place_the_qr_in_free_space(self):
+        for pid, layout in server.READY_PAGES.items():
+            ws = {w["type"]: w for w in layout["widgets"]}
+            self.assertIn("remote", ws, pid)
+            q = ws["remote"]
+            for t, w in ws.items():
+                if t == "remote":
+                    continue
+                overlap = q["x"] < w["x"] + w["w"] and w["x"] < q["x"] + q["w"] and q["y"] < w["y"] + w["h"] and w["y"] < q["y"] + q["h"]
+                self.assertFalse(overlap, f"{pid}: the QR code covers the {t}")
+
+    def test_pages_settings_validation(self):
+        self.bad({"pages": {"news": {"visible": True}}}, "page")
+        self.bad({"pages": {"home": {"visible": False}}}, "Home")
+        self.bad({"pages": {"stocks": {"layout": {"widgets": [{"type": "markets", "x": 0, "y": 0, "w": 400, "h": 300},
+                                                             {"type": "markets", "x": 0, "y": 400, "w": 400, "h": 300}]}}}}, "twice")
+        c = server.apply_settings(self.base, {"pages": {"photos": {"visible": False}}})
+        self.assertFalse(c["pages"]["photos"]["visible"])
+        self.assertTrue(c["pages"]["calendar"]["visible"])
+
+    def test_remote_settings(self):
+        self.bad({"remote": {"rotate_minutes": 500}}, "Rotate pages every")
+        self.bad({"remote": {"idle_minutes": -1}}, "Back to the first page after")
+        self.bad({"remote": {"phone_address": "not an address"}}, "http://")
+        c = server.apply_settings(self.base, {"remote": {"qr": False, "idle_minutes": 5, "phone_address": "http://192.168.0.10:8080/"}})
+        self.assertEqual((c["remote"]["qr"], c["remote"]["idle_minutes"], c["remote"]["phone_address"]), (False, 5, "http://192.168.0.10:8080"))
+        c = server.apply_settings(self.base, {"remote": {"secret": "attacker-chosen"}})
+        self.assertEqual(c["remote"]["secret"], self.base["remote"]["secret"])      # the secret can't be set from outside
+
+    def test_photo_folder_message(self):
+        self.bad({"photos": {"folder": "/no/such/folder"}}, "can't see a folder at /no/such/folder")
 
     def test_calendar_first_day(self):
         self.assertEqual(self.base["display"]["calStart"], "today")

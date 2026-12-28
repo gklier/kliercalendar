@@ -174,7 +174,10 @@
       quotes: Object.entries(STOCKS).map(([symbol, prev], i) => {
         const pct = Math.round((Math.sin(t / 7 + i * 1.7) * 1.8 + Math.sin(t / 2.3 + i) * 0.4) * 100) / 100;
         const price = Math.round(prev * (1 + pct / 100) * 100) / 100;
-        return { symbol, price, change: Math.round((price - prev) * 100) / 100, percent: pct };
+        // a made-up day's price line for the Stocks page, ending at the current price
+        const spark = Array.from({ length: 60 }, (_, k) => Math.round(prev * (1 + (Math.sin(k / 6 + i) * 0.6 + (pct * k) / 60) / 100) * 100) / 100);
+        spark.push(price);
+        return { symbol, label: symbol, price, change: Math.round((price - prev) * 100) / 100, percent: pct, spark };
       }),
       updated: Math.floor(now.getTime() / 1000), refresh: 15,
     };
@@ -211,5 +214,16 @@
     return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
   }
 
-  window.Demo = { weather, calendar, drive, route, stocks, home, cameras, cameraImage };
+  // Sample "photos" for previews (the Photos page and the photo background): drawn landscapes, no real pictures
+  const scene = (sky1, sky2, sun, far, near) => "data:image/svg+xml;utf8," + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky1}"/><stop offset="1" stop-color="${sky2}"/></linearGradient></defs>`
+    + `<rect width="1920" height="1080" fill="url(#s)"/><circle cx="1380" cy="560" r="120" fill="${sun}" opacity="0.9"/>`
+    + `<path d="M0 700 Q 400 520 820 660 T 1920 600 V1080 H0 Z" fill="${far}"/><path d="M0 860 Q 600 720 1100 840 T 1920 800 V1080 H0 Z" fill="${near}"/></svg>`);
+  const photos = [
+    scene("#F7B267", "#F4845F", "#FFE8A3", "#7D4E57", "#3E2C41"),
+    scene("#8EC5FC", "#E0C3FC", "#FFFFFF", "#6A8CAF", "#2E4A62"),
+    scene("#1B2845", "#5C7AEA", "#F1F1F1", "#2C3E50", "#141E30"),
+  ];
+
+  window.Demo = { weather, calendar, drive, route, stocks, home, cameras, cameraImage, photos };
 })();

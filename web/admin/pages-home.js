@@ -22,7 +22,7 @@
       <h1>Smart home</h1>
       <p class="lede">Show locks, doors, garage doors, the alarm and who's home on the TV, and show cameras in a tile or as a pop-up when there's motion. This uses Home Assistant.</p>
       <p class="hint simple-only" style="margin-left:0">${connected && ha.enabled ? "Connected to Home Assistant." : "Not connected yet. Ask whoever set up the dashboard, or switch on Expert settings."}</p>
-      ${connected && !ha.enabled ? `<div class="group" id="ha-off"><div class="item" style="grid-template-columns:1fr">
+      ${connected && !ha.enabled ? `<div class="group"><div class="item" style="grid-template-columns:1fr">
         <p style="margin:0"><b>Home Assistant is switched off,</b> so the TV shows no statuses or cameras. Your connection and choices are saved.</p>
         <div class="inline"><button type="button" class="primary" id="ha-turn-on">Turn it on</button><span class="msg" id="ha-on-msg" role="status"></span></div>
       </div></div>` : ""}

@@ -81,7 +81,12 @@
   // ---------- Stage ----------
 
   function fit() {
-    const s = Math.min(innerWidth / 1920, innerHeight / 1080);
+    // The document's own client area, not the window: some TV web views (Fire TV) change innerWidth
+    // while a page loads and again when content overflows. The viewport meta tag now stops that,
+    // and this stays correct if one still does.
+    const de = document.documentElement;
+    const w = de.clientWidth || innerWidth, h = de.clientHeight || innerHeight;
+    const s = Math.min(w / 1920, h / 1080);
     $("stage").style.transform = `translate(${state.shift.x}px, ${state.shift.y}px) scale(${s}) translate(-50%, -50%)`;
     $("stage").style.transformOrigin = "0 0";
   }
@@ -109,6 +114,8 @@
     home: { el: () => $("home"), base: [1422, 64], display: "flex" },        // Home Assistant status tiles
     camera: { el: () => $("camera"), base: [410, 250], display: "block" },   // one camera, or all in turn
     camwall: { el: () => $("camwall"), base: [410, 250], display: "grid" },  // up to four cameras, all at once
+    markets: { el: () => $("markets"), display: "grid" },                     // the Stocks page: a tile per ticker
+    remote: { el: () => $("remote-qr"), display: "flex" },                    // the phone remote's QR code
   };
   const layoutOf = (type) => (cfg.layout && cfg.layout.widgets && cfg.layout.widgets.find((w) => w.type === type)) || null;
   const widgetOpt = (type, key, fallback) => { const w = layoutOf(type); return w && w.options && w.options[key] != null ? w.options[key] : fallback; };
@@ -138,16 +145,18 @@
 
   // ---------- Background ----------
 
-  const customBg = () => cfg.background === "gradient" || cfg.background === "color";
+  // A page can show the photo slideshow whatever the screen's own background is (the Photos page)
+  const bgMode = () => state.pageBg || cfg.background;
+  const customBg = () => bgMode() === "gradient" || bgMode() === "color";
 
   function applyBackground() {
     document.body.classList.toggle("bg-custom", customBg());
     const root = document.documentElement.style;
     root.setProperty("--photo-dim", String((cfg.photoDim == null ? 30 : cfg.photoDim) / 100));
-    if (cfg.background === "gradient") {
+    if (bgMode() === "gradient") {
       const g = cfg.bgGradient || {};
       root.setProperty("--sky", `linear-gradient(${g.angle == null ? 160 : g.angle}deg, ${g.a || "#1B2A49"}, ${g.b || "#4B2E6F"})`);
-    } else if (cfg.background === "color") {
+    } else if (bgMode() === "color") {
       root.setProperty("--sky", cfg.bgColor || "#0B1626");
     }
   }
@@ -222,10 +231,10 @@
   // ---------- Family photos ----------
 
   async function loadPhotos() {
-    if (cfg.background !== "photos" && cfg.background !== "photo") return;
+    if (bgMode() !== "photos" && bgMode() !== "photo") return;
     try {
       let list;
-      if (cfg.background === "photo") {
+      if (bgMode() === "photo") {
         list = cfg.bgPhoto ? [cfg.bgPhoto] : [];
       } else {
         list = state.mode === "demo" ? (window.Demo.photos || []) : (await getJSON("api/photos")).photos;
@@ -250,6 +259,7 @@
       const layers = [...document.querySelectorAll(".photo")];
       const back = layers.find((l) => !l.classList.contains("on")) || layers[0];
       back.style.backgroundImage = `url("${img.src}")`;
+      back.firstElementChild.style.backgroundImage = `url("${img.src}")`;
       layers.forEach((l) => l.classList.toggle("on", l === back));
     };
     img.src = /^(data:|https?:)/.test(name) ? name : `photos/${encodeURIComponent(name)}`;
@@ -684,6 +694,7 @@
       cam = cams[tile.i % cams.length];
     }
     el.querySelector(".cam-name").textContent = cam.name;
+    el.dataset.cam = cam.id;                                 // so the TV remote knows which camera this tile shows
     if (tile.cam !== cam.id) {                               // a new camera: start its picture loop
       tile.cam = cam.id; tile.gen++;
       cameraLoop(tile, el.querySelector("img"), cam.id, 400)();
@@ -705,7 +716,8 @@
     cells.forEach((cell, n) => {
       const cam = cams[n];
       cell.classList.toggle("empty", !cam);
-      if (!cam) return;
+      if (!cam) { delete cell.dataset.cam; return; }
+      cell.dataset.cam = cam.id;                             // so the TV remote knows which camera this cell shows
       cell.querySelector(".cam-name").textContent = cam.name;
       cell.classList.toggle("moving", !!cam.active);
     });
@@ -726,7 +738,9 @@
     const c = state.cameras, el = $("cam-popup");
     const live = c && c.popup ? c.cameras.filter((x) => x.active && x.popup) : [];
     if (!el) return;
-    if (live.length) {
+    if (remoteCam.id) {
+      // a camera opened from the phone stays until Back, another action, or two minutes
+    } else if (live.length) {
       $("cam-popup").querySelector(".pop-name").textContent = live[0].name;
       if (pop.id !== live[0].id) { pop.id = live[0].id; el.hidden = false; tickPopup(); }
     } else if (pop.id) {
@@ -810,7 +824,7 @@
     }
     if (source === "calendar") { state.events = parseEvents(state.calendar); renderCalendar(); renderFocus(); }
     if (source === "drive") renderDrive();
-    if (source === "stocks") renderTicker();
+    if (source === "stocks") { renderTicker(); renderMarkets(); }
     if (source === "home") renderHome();
     if (source === "cameras") renderCameras();
     renderStatus();
@@ -857,6 +871,9 @@
     document.body.classList.toggle("lite", choosePerf() === "lite");
     fit();
     addEventListener("resize", () => { fit(); renderCalendar(); renderFocus(); });
+    // Some TV web views settle their size after the page is up and send no resize event: look again a few times
+    [400, 1500, 4000, 10000].forEach((ms) => setTimeout(() => { fit(); renderCalendar(); renderFocus(); }, ms));
+    if (window.visualViewport) visualViewport.addEventListener("resize", () => { fit(); renderCalendar(); renderFocus(); });
     let cursorTimer;
     addEventListener("mousemove", () => {
       document.body.classList.add("show-cursor");
@@ -884,9 +901,324 @@
     loadPhotos();
     setInterval(loadPhotos, 30 * 60000);
     if (state.mode === "live") watchVersion();
+    showPage(pageList()[0].id, true);
+    setInterval(pageTimers, 5000);
+    listenRemote();
     if (cfg.burnInShift !== false) {
       setInterval(() => { state.shift = { x: Math.round(Math.random() * 8 - 4), y: Math.round(Math.random() * 8 - 4) }; fit(); }, 15 * 60000);
     }
+  }
+
+  // ---------- Pages ----------
+
+  const pages = { id: "home", shownAt: 0, lastAction: 0 };
+  const pageList = () => (Array.isArray(cfg.pages) && cfg.pages.length ? cfg.pages : [{ id: "home", name: "Home", layout: cfg.layout }]);
+  const currentPage = () => pages.id;
+
+  function resetBackground() {
+    const ph = state.photos;
+    clearTimeout(ph.timer);
+    ph.timer = null; ph.list = []; ph.i = 0;
+    document.body.classList.remove("photos");
+    applyBackground();
+    loadPhotos();
+  }
+
+  function showPage(id, quiet) {
+    const list = pageList();
+    const page = list.find((p) => p.id === id) || list[0];
+    const before = bgMode();
+    const changed = page.id !== pages.id;
+    pages.id = page.id;
+    pages.shownAt = Date.now();
+    navSet(null);
+    cfg.layout = page.layout || null;
+    state.pageBg = page.background || null;
+    const fade = changed && !document.body.classList.contains("lite") && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (fade) { document.body.classList.add("page-fade"); setTimeout(() => document.body.classList.remove("page-fade"), 320); }
+    applyLayout();
+    if (bgMode() !== before) resetBackground();
+    const t = $("ticker"); if (t) t.dataset.syms = "";
+    renderCalendar(); renderFocus(); renderTicker(); renderHome(); renderMarkets(); renderRemote(); tickCamera(); tickWall();
+    renderDots();
+    if (!quiet) reportPage();
+  }
+
+  function renderDots() {
+    const el = $("page-dots"), list = pageList();
+    if (!el) return;
+    el.hidden = list.length < 2;
+    el.innerHTML = list.map((p) => `<i class="${p.id === pages.id ? "on" : ""}"></i>`).join("");
+  }
+
+  function reportPage() {
+    if (state.mode !== "live") return;
+    fetch("api/remote/state", { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" },
+      body: JSON.stringify({ page: pages.id }), cache: "no-store" }).catch(() => { /* the next action reports again */ });
+  }
+
+  // Back to the first page after a while without the remote; optional rotation once nobody is using it
+  function pageTimers() {
+    const r = cfg.remote || {}, list = pageList(), now = Date.now();
+    const idle = (r.idle_minutes || 0) * 60000, quiet = now - pages.lastAction > idle;
+    if (remoteCam.id && now - remoteCam.at > 120000) closeCamera();
+    if (r.rotate_minutes > 0 && list.length > 1) {
+      if (quiet && now - pages.shownAt > r.rotate_minutes * 60000) {
+        const i = list.findIndex((p) => p.id === pages.id);
+        showPage(list[(i + 1) % list.length].id);
+      }
+    } else if (idle && quiet && pages.id !== list[0].id) {
+      showPage(list[0].id);
+    }
+  }
+
+  // ---------- The phone remote ----------
+
+  const remoteCam = { id: null, at: 0 };
+  function openCamera(id) {
+    const cam = camList().find((c) => c.id === id);
+    const el = $("cam-popup");
+    if (!cam || !el) return;
+    remoteCam.id = id; remoteCam.at = Date.now();
+    el.querySelector(".pop-name").textContent = cam.name;
+    el.hidden = false;
+    pop.id = id;
+    tickPopup();
+  }
+  function closeCamera() {
+    if (!remoteCam.id) return;
+    remoteCam.id = null;
+    pop.id = null; pop.gen++;
+    const el = $("cam-popup"); if (el) el.hidden = true;
+    renderCameras();                         // a real motion event can take the screen again
+  }
+
+  function onRemote(ev) {
+    if (ev.t && Date.now() - ev.t > 5000) return;      // a tap delayed by a network blip: too late to act on
+    pages.lastAction = Date.now();
+    if (ev.action === "camera") { openCamera(ev.camera); return; }
+    closeCamera();
+    if (ev.page && ev.page !== pages.id) showPage(ev.page, true);
+    renderDots();
+  }
+
+  // One held-open connection per screen; the dashboard never waits on it
+  function listenRemote() {
+    if (state.mode !== "live" || !window.EventSource) return;
+    let wait = 1000, es = null, heard = Date.now();
+    const open = () => {
+      heard = Date.now();
+      es = new EventSource("api/remote/stream");
+      es.onopen = () => { wait = 1000; heard = Date.now(); reportPage(); };   // the server may have restarted and forgotten our page
+      es.addEventListener("ping", () => { heard = Date.now(); });
+      es.onmessage = (e) => { heard = Date.now(); try { onRemote(JSON.parse(e.data)); } catch (_) { /* ignore a garbled event */ } };
+      es.onerror = () => { es.close(); setTimeout(open, wait); wait = Math.min(wait * 2, 30000); };
+    };
+    open();
+    // A connection that silently died (the server restarted while this screen was offline) gets no error: start again
+    setInterval(() => { if (es && es.readyState === 1 && Date.now() - heard > 30000) { es.close(); open(); } }, 10000);
+    // The QR code's daily code changes after midnight: pick up the new one
+    setInterval(async () => {
+      try { const c = await getJSON("api/config", 5000); if (c && c.remote) { cfg.remote = c.remote; renderRemote(); } } catch (_) { /* next time */ }
+    }, 15 * 60000);
+  }
+
+  // Where a QR code covers the least: tries the corners and the middle of each edge, and counts what it would hide,
+  // weighted by how much that matters (the end of the scrolling ticker or a camera corner is cheap; the calendar isn't)
+  function qrSpot(widgets, size) {
+    const W = 1920, H = 1080, m = 12;
+    const weight = { calendar: 3, focus: 3, home: 2, clock: 2, weather: 2, drive: 2, markets: 1.5, camera: 0.6, camwall: 0.6, ticker: 0.3 };
+    const boxes = (widgets || []).filter((w) => w.visible !== false && w.type !== "remote");
+    const spots = [[W - size - m, H - size - m], [m, H - size - m], [W - size - m, m], [m, m],
+      [(W - size) / 2, H - size - m], [(W - size) / 2, m], [W - size - m, (H - size) / 2], [m, (H - size) / 2]];
+    let best = null;
+    for (const [x, y] of spots) {
+      let cost = 0;
+      for (const b of boxes) {
+        const ox = Math.max(0, Math.min(x + size, b.x + b.w) - Math.max(x, b.x));
+        const oy = Math.max(0, Math.min(y + size, b.y + b.h) - Math.max(y, b.y));
+        cost += ox * oy * (weight[b.type] == null ? 1 : weight[b.type]);
+      }
+      if (!best || cost < best.cost) best = { x: Math.round(x), y: Math.round(y), cost };
+    }
+    return best;
+  }
+
+  // The QR code: where the layout puts it, else small, wherever it hides the least
+  let qrDrawn = "";
+  function renderRemote() {
+    const el = $("remote-qr"), r = cfg.remote;
+    if (!el) return;
+    const placed = layoutOf("remote");
+    const show = state.mode === "live" && r && r.qr && r.url && window.qrcode && !TV_REMOTE && !(placed && placed.visible === false);
+    el.hidden = !show;
+    if (!show) { el.style.display = "none"; return; }
+    if (!placed) {
+      const free = cfg.layout && Array.isArray(cfg.layout.widgets);
+      const spot = free ? qrSpot(cfg.layout.widgets, 84) : { x: 1824, y: 984 };
+      el.style.cssText = `position:absolute;left:${spot.x}px;top:${spot.y}px;width:84px;height:84px;display:flex;`;
+    }
+    // The caption only where the box is tall enough for it
+    el.classList.toggle("labeled", !!placed && placed.h > placed.w * 1.12);
+    const url = r.url.startsWith("/") ? location.origin + r.url : r.url;
+    if (qrDrawn !== url) {
+      const qr = window.qrcode(0, "M");
+      qr.addData(url);
+      qr.make();
+      el.querySelector(".qr").innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+      qrDrawn = url;
+    }
+  }
+
+  // ---------- The TV remote: arrows, OK and Back ----------
+  // Left and Right change the page. Down (or OK) picks a camera, the arrows move between cameras and OK opens
+  // the one picked; Left and Right inside an open camera step through the others. Up opens Settings.
+  // Back closes a camera or leaves the picking. The Android app sends its Back button to window.fdBack().
+
+  // A Fire TV (or the app made for it) has a remote, so the phone-remote QR code is only clutter there
+  const TV_REMOTE = /FamilyDashboardTV|\bAFT[A-Z0-9]+\b/.test(navigator.userAgent || "");
+  const nav = { on: false, el: null, at: 0 };
+
+  function navTargets() {
+    const out = [];
+    [$("camera")].concat([...document.querySelectorAll("#camwall .wall-cell")]).forEach((el) => {
+      if (!el || !el.dataset.cam || el.classList.contains("empty")) return;
+      const r = el.getBoundingClientRect();
+      if (r.width < 8 || r.height < 8) return;           // hidden in this page's layout
+      out.push({ el, id: el.dataset.cam, x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    });
+    return out;
+  }
+
+  function navSet(t) {
+    document.querySelectorAll(".nav-focus").forEach((el) => el.classList.remove("nav-focus"));
+    nav.el = t ? t.el : null;
+    nav.on = !!t;
+    if (t) t.el.classList.add("nav-focus");
+  }
+
+  function navEnter() {
+    const list = navTargets().sort((a, b) => a.y - b.y || a.x - b.x);
+    if (!list.length) return false;
+    navSet(list[0]);
+    return true;
+  }
+
+  // The nearest camera in the direction pressed, preferring the one most in line
+  function navMove(dir) {
+    const list = navTargets(), cur = list.find((t) => t.el === nav.el);
+    if (!cur) { navSet(list[0] || null); return true; }
+    let best = null, bestScore = Infinity;
+    list.forEach((t) => {
+      if (t === cur) return;
+      const dx = t.x - cur.x, dy = t.y - cur.y;
+      const main = dir === "left" ? -dx : dir === "right" ? dx : dir === "up" ? -dy : dy;
+      if (main < 4) return;
+      const cross = dir === "left" || dir === "right" ? Math.abs(dy) : Math.abs(dx);
+      const score = main + cross * 2;
+      if (score < bestScore) { best = t; bestScore = score; }
+    });
+    if (best) { navSet(best); return true; }
+    return false;
+  }
+
+  function stepCamera(dir) {
+    const cams = camList();
+    if (cams.length < 2) return;
+    const i = cams.findIndex((c) => c.id === remoteCam.id);
+    openCamera(cams[(i + dir + cams.length) % cams.length].id);
+  }
+
+  function stepPage(dir) {
+    const list = pageList();
+    if (list.length < 2) return;
+    const i = list.findIndex((p) => p.id === pages.id);
+    showPage(list[(i + dir + list.length) % list.length].id);
+  }
+
+  // Settings is its own page; Back in the app returns here
+  function openSettings() {
+    if (state.mode === "live") location.href = "/admin/";
+  }
+
+  // True when Back was used up here (closed a camera, left the picking); false lets the app handle it
+  window.fdBack = function () {
+    if (remoteCam.id) { closeCamera(); return true; }
+    if (nav.on) { navSet(null); return true; }
+    return false;
+  };
+
+  let hintEl = null, hintTimer = 0;
+  function showHint() {
+    if (!hintEl) {
+      hintEl = document.createElement("div");
+      hintEl.className = "nav-hint";
+      hintEl.setAttribute("aria-hidden", "true");
+      hintEl.innerHTML = "<span>\u25C0 \u25B6 Pages</span><span>\u25B2 Settings</span><span>\u25BC Cameras</span><span>OK Open</span>";
+      document.body.appendChild(hintEl);
+    }
+    hintEl.classList.add("on");
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => hintEl.classList.remove("on"), 5000);
+  }
+
+  addEventListener("keydown", (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const k = e.key, c = e.keyCode;
+    const dir = (k === "ArrowLeft" || c === 37) ? "left" : (k === "ArrowRight" || c === 39) ? "right"
+      : (k === "ArrowUp" || c === 38) ? "up" : (k === "ArrowDown" || c === 40) ? "down" : "";
+    const ok = k === "Enter" || c === 13 || c === 23 || k === " ";
+    const back = k === "Escape" || c === 27;
+    if (!dir && !ok && !back) return;
+    e.preventDefault();
+    pages.lastAction = nav.at = Date.now();
+    showHint();
+    if (back) { window.fdBack(); return; }
+    if (remoteCam.id) {                                    // a camera is open
+      if (dir === "left") stepCamera(-1);
+      else if (dir === "right") stepCamera(1);
+      else if (ok) closeCamera();
+      return;
+    }
+    if (nav.on) {                                          // picking a camera
+      if (ok) {
+        const t = navTargets().find((x) => x.el === nav.el);
+        if (t) openCamera(t.id); else navSet(null);
+      } else if (!navMove(dir) && dir === "up") navSet(null);
+      return;
+    }
+    if (dir === "left") stepPage(-1);
+    else if (dir === "right") stepPage(1);
+    else if (dir === "down" || ok) navEnter();
+    else if (dir === "up") openSettings();
+  });
+
+  // Picking a camera gives up by itself when nobody is pressing anything
+  setInterval(() => { if (nav.on && Date.now() - nav.at > 20000) navSet(null); }, 2000);
+
+  // ---------- Stocks page ----------
+
+  function sparkSVG(points, up) {
+    if (!points || points.length < 2) return "";
+    const lo = Math.min(...points), hi = Math.max(...points), span = hi - lo || 1;
+    const d = points.map((v, i) => `${(i / (points.length - 1) * 100).toFixed(2)},${(36 - (v - lo) / span * 32 - 2).toFixed(2)}`).join(" ");
+    return `<svg class="spark" viewBox="0 0 100 36" preserveAspectRatio="none" aria-hidden="true"><polyline points="${d}" style="stroke:${up ? "var(--green)" : "var(--red)"}"/></svg>`;
+  }
+
+  function renderMarkets() {
+    const el = $("markets"), w = layoutOf("markets");
+    if (!el || !w || w.visible === false) return;
+    const quotes = (state.stocks && state.stocks.quotes) || [];
+    if (!quotes.length) { el.innerHTML = `<p class="note">${waiting("stocks", "Waiting for stock prices.")}</p>`; return; }
+    el.innerHTML = quotes.map((q) => {
+      const up = q.change >= 0;
+      return `<div class="mk"><div class="mk-top"><b>${esc(q.symbol)}</b><span>${esc(q.label || "")}</span></div>
+        <div class="mk-price">${Number(q.price).toLocaleString([], { maximumFractionDigits: 2, minimumFractionDigits: 2 })}</div>
+        <div class="mk-chg ${up ? "up" : "down"}">${up ? "▲" : "▼"} ${Math.abs(q.change).toFixed(2)} (${Math.abs(q.percent).toFixed(2)}%)</div>
+        ${sparkSVG(q.spark, up)}</div>`;
+    }).join("");
   }
 
   document.addEventListener("visibilitychange", () => {
@@ -898,9 +1230,12 @@
   addEventListener("message", (e) => {
     if (e.origin !== location.origin || !e.data || e.data.type !== "fd-layout") return;
     cfg.layout = e.data.layout;
+    const before = bgMode();
+    state.pageBg = e.data.background || null;
     applyLayout();
+    if (bgMode() !== before) resetBackground();
     const t = $("ticker"); if (t) t.dataset.syms = "";
-    renderCalendar(); renderFocus(); renderTicker(); renderHome(); tickCamera(); tickWall();
+    renderCalendar(); renderFocus(); renderTicker(); renderHome(); renderMarkets(); renderRemote(); tickCamera(); tickWall();
   });
 
   boot();
