@@ -261,7 +261,7 @@
       <div class="expert-only">
       <h2>Connections</h2>
       <div class="group">
-        <div class="item"><span class="label">Weather</span>${sourceState("weather", "Tempest")}</div>
+        <div class="item"><span class="label">Weather</span>${sourceState("weather", settings.tempest.provider === "openmeteo" ? "Open-Meteo" : "Tempest")}</div>
         <div class="item"><span class="label">Calendars</span>
           <span class="state ${broken ? "bad" : linked ? "good" : ""}">${linked} of ${cals.length} loading${broken ? `, ${broken} with a problem` : ""}</span>
           <span class="sub"><a href="#calendars">Manage calendars</a></span>
@@ -781,20 +781,37 @@
   function pageWeather(page) {
     const t = settings.tempest;
     const opt = (v, cur, label) => `<option value="${v}" ${cur === v ? "selected" : ""}>${label}</option>`;
+    const provider = t.provider === "openmeteo" ? "openmeteo" : "tempest";
     page.innerHTML = `
       <h1>Weather</h1>
-      <p class="lede">Current conditions come straight from your Tempest station. The forecast is Tempest's forecast for your backyard.</p>
+      <p class="lede">Where the weather comes from. Open-Meteo is free and needs no account. A Tempest station gives you the readings from your own backyard.</p>
       <form id="wx-form" novalidate>
         <div class="group">
+          <div class="item"><label for="wx-src">Weather from</label><select id="wx-src">${opt("openmeteo", provider, "Open-Meteo (free, no account)")}${opt("tempest", provider, "A Tempest weather station")}</select></div>
+        </div>
+        <div class="group" id="wx-om" ${provider === "openmeteo" ? "" : "hidden"}>
+          <div class="item"><label for="wx-find">Find your town</label><input id="wx-find" type="search" autocomplete="off" placeholder="Start typing a town, like Springfield"></div>
+          <div id="wx-results" role="list"></div>
+          <div class="item"><label for="wx-lat">Latitude</label><input id="wx-lat" type="text" inputmode="decimal" value="${esc(t.latitude)}" placeholder="40.71"></div>
+          <div class="item"><label for="wx-lon">Longitude</label><input id="wx-lon" type="text" inputmode="decimal" value="${esc(t.longitude)}" placeholder="-74.01"></div>
+          <div class="item"><span class="label">Chosen</span><span id="wx-place" class="sub">${esc(t.place || (t.latitude ? "Custom coordinates" : "Nothing chosen yet"))}</span></div>
+        </div>
+        <div class="group" id="wx-tp" ${provider === "tempest" ? "" : "hidden"}>
           <div class="item"><label for="sid">Station ID</label><input id="sid" type="text" inputmode="numeric" value="${esc(t.station_id)}" placeholder="12345"></div>
           <div class="item"><label for="tok">Access token</label><input id="tok" type="password" autocomplete="off" placeholder="${esc(secretPlaceholder(t.token, "Paste your token"))}"></div>
-          <div class="item"><label for="sname">Name on the TV</label><input id="sname" type="text" value="${esc(t.station_name)}" maxlength="60"></div>
+        </div>
+        <div class="group">
+          <div class="item"><label for="sname">Name on the TV</label><input id="sname" type="text" value="${esc(t.station_name === "Tempest" ? "" : t.station_name)}" placeholder="${provider === "openmeteo" ? "Your town" : "Tempest"}" maxlength="60"></div>
           <div class="item"><label for="ut">Temperature</label><select id="ut">${opt("f", t.units.temp, "Fahrenheit")}${opt("c", t.units.temp, "Celsius")}</select></div>
           <div class="item"><label for="uw">Wind</label><select id="uw">${opt("mph", t.units.wind, "mph")}${opt("kph", t.units.wind, "km/h")}${opt("mps", t.units.wind, "m/s")}${opt("kts", t.units.wind, "knots")}</select></div>
           <div class="item"><label for="ur">Rain</label><select id="ur">${opt("in", t.units.precip, "Inches")}${opt("mm", t.units.precip, "Millimeters")}</select></div>
         </div>
-        <details>
-          <summary>Where to find these</summary>
+        <details id="wx-om-help" ${provider === "openmeteo" ? "open" : ""}>
+          <summary>About Open-Meteo</summary>
+          <p>Open-Meteo is a free weather service that needs no account or key. It forecasts for the town you choose rather than reading a station in your yard, so it can differ a little from what your own thermometer says. It is free for personal use; please see <a href="https://open-meteo.com" target="_blank" rel="noopener">open-meteo.com</a> for its terms. Weather data by Open-Meteo.com, licensed CC BY 4.0.</p>
+        </details>
+        <details id="wx-tp-help" ${provider === "tempest" ? "open" : ""}>
+          <summary>Where to find the Tempest details</summary>
           <ol>
             <li>Sign in at <a href="https://tempestwx.com" target="_blank" rel="noopener">tempestwx.com</a>.</li>
             <li>Open <b>Settings</b>, then <b>Data Authorizations</b>, and create a token. Name it "Family Dashboard" so you know what it's for later.</li>
@@ -804,10 +821,52 @@
         <div class="savebar"><button class="primary" type="submit">Save changes</button><button class="secondary" type="button" id="test-wx">Test</button><span class="msg" role="status"></span></div>
         <p class="test-result" id="wx-out"></p>
       </form>`;
+    let place = t.place || "";
     const collect = () => {
-      const out = { tempest: { station_id: $("#sid").value.trim(), station_name: $("#sname").value.trim(), units: { temp: $("#ut").value, wind: $("#uw").value, precip: $("#ur").value } } };
+      const out = { tempest: { provider: $("#wx-src").value, station_id: $("#sid").value.trim(), station_name: $("#sname").value.trim(),
+        latitude: $("#wx-lat").value.trim(), longitude: $("#wx-lon").value.trim(), place,
+        units: { temp: $("#ut").value, wind: $("#uw").value, precip: $("#ur").value } } };
       if ($("#tok").value.trim()) out.tempest.token = $("#tok").value.trim();
       return out;
+    };
+    $("#wx-src").onchange = () => {
+      const om = $("#wx-src").value === "openmeteo";
+      $("#wx-om").hidden = !om; $("#wx-tp").hidden = om;
+      $("#wx-om-help").open = om; $("#wx-tp-help").open = !om;
+    };
+    // Typing the coordinates by hand means the name no longer applies
+    ["#wx-lat", "#wx-lon"].forEach((id) => $(id).addEventListener("input", () => { place = ""; $("#wx-place").textContent = "Custom coordinates"; }));
+    // Town lookup, through Open-Meteo's place search (debounced)
+    let wxTimer = 0, wxTicket = 0;
+    $("#wx-find").addEventListener("input", () => {
+      clearTimeout(wxTimer);
+      const q = $("#wx-find").value.trim(), box = $("#wx-results");
+      if (q.length < 2) { box.innerHTML = ""; return; }
+      box.innerHTML = `<p class="sub">Searching…</p>`;
+      wxTimer = setTimeout(async () => {
+        const mine = ++wxTicket;
+        try {
+          const { results } = await api(`weather/search?q=${encodeURIComponent(q)}`);
+          if (mine !== wxTicket) return;
+          box.innerHTML = results.length ? results.map((r, i) => `
+            <div class="res" role="listitem">
+              <div><b>${esc(r.name)}</b> <span>${esc(r.where)}</span></div>
+              <button type="button" class="secondary" data-pick="${i}">Use this</button>
+            </div>`).join("") : `<p class="sub">Nothing found. Try just the town's name.</p>`;
+          box._results = results;
+        } catch (err) {
+          if (mine === wxTicket) box.innerHTML = `<p class="state bad">${esc(err.message)}</p>`;
+        }
+      }, 350);
+    });
+    $("#wx-results").onclick = (e) => {
+      const i = e.target.dataset && e.target.dataset.pick;
+      const r = i != null && $("#wx-results")._results && $("#wx-results")._results[Number(i)];
+      if (!r) return;
+      $("#wx-lat").value = r.latitude; $("#wx-lon").value = r.longitude;
+      place = r.where ? `${r.name}, ${r.where}` : r.name;
+      $("#wx-place").textContent = place;
+      $("#wx-results").innerHTML = `<p class="sub">Chosen. Press Save changes.</p>`;
     };
     bindSave($("#wx-form"), collect, () => pageWeather(page));
     $("#test-wx").onclick = () => runTest("weather", collect(), $("#wx-out"));

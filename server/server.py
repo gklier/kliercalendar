@@ -8,7 +8,7 @@ private calendar link on the Pi:
   /admin/   Settings for the family (password protected)
 
 Data the TV reads:
-  /api/weather    Tempest better_forecast, normalized
+  /api/weather    Tempest better_forecast or Open-Meteo, normalized
   /api/calendar   Google Calendar secret iCal links, expanded
   /api/drive      Always-on drive times (Google Routes route matrix)
   /api/route      Leave-by time for one calendar event's location
@@ -151,6 +151,8 @@ DEFAULT_CONFIG: dict = {
     "timezone": "UTC",
     "home": {"label": "Home", "address": ""},
     "tempest": {
+        # "tempest" reads a personal weather station; "openmeteo" needs no account or key, only a place
+        "provider": "tempest", "latitude": "", "longitude": "", "place": "",
         "station_id": "", "token": "", "station_name": "Tempest",
         "units": {"temp": "f", "wind": "mph", "precip": "in", "pressure": "inhg", "distance": "mi"},
         "refresh_seconds": 120,
@@ -674,6 +676,22 @@ def _apply_settings(current: dict, patch: dict) -> dict:
 
     if "tempest" in patch:
         t = patch["tempest"]
+        if "provider" in t:
+            c["tempest"]["provider"] = _choice(t["provider"], "Weather source", {"tempest", "openmeteo"})
+        for axis, lo, hi in (("latitude", -90, 90), ("longitude", -180, 180)):
+            if axis in t:
+                raw = _str(str(t[axis]), axis.capitalize(), 20)
+                if raw:
+                    try:
+                        val = float(raw)
+                    except ValueError:
+                        raise ValueError(f"{axis.capitalize()} must be a number like 40.71") from None
+                    if not lo <= val <= hi:
+                        raise ValueError(f"{axis.capitalize()} must be between {lo} and {hi}")
+                    raw = f"{val:.4f}".rstrip("0").rstrip(".")
+                c["tempest"][axis] = raw
+        if "place" in t:
+            c["tempest"]["place"] = _str(t["place"], "Place name", 80)
         if "station_id" in t:
             sid = _str(str(t["station_id"]), "Station ID", 12)
             if sid and not sid.isdigit():
@@ -1006,10 +1024,135 @@ def _num(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
+# Open-Meteo reports the standard WMO weather codes. The screen picks its icons and its sky from words in the
+# icon name (clear, partly, rain, snow, sleet, thunder, fog, night), so each code becomes one of those names.
+WMO = {
+    0: ("clear", "Clear"), 1: ("clear", "Mostly Clear"), 2: ("partly-cloudy", "Partly Cloudy"), 3: ("cloudy", "Cloudy"),
+    45: ("foggy", "Fog"), 48: ("foggy", "Freezing Fog"),
+    51: ("rainy", "Light Drizzle"), 53: ("rainy", "Drizzle"), 55: ("rainy", "Heavy Drizzle"),
+    56: ("sleet", "Freezing Drizzle"), 57: ("sleet", "Freezing Drizzle"),
+    61: ("rainy", "Light Rain"), 63: ("rainy", "Rain"), 65: ("rainy", "Heavy Rain"),
+    66: ("sleet", "Freezing Rain"), 67: ("sleet", "Freezing Rain"),
+    71: ("snow", "Light Snow"), 73: ("snow", "Snow"), 75: ("snow", "Heavy Snow"), 77: ("snow", "Snow Grains"),
+    80: ("rainy", "Rain Showers"), 81: ("rainy", "Rain Showers"), 82: ("rainy", "Heavy Showers"),
+    85: ("snow", "Snow Showers"), 86: ("snow", "Heavy Snow Showers"),
+    95: ("thunderstorm", "Thunderstorms"), 96: ("thunderstorm", "Thunderstorms with Hail"), 99: ("thunderstorm", "Severe Thunderstorms"),
+}
+CARDINALS = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
+OPENMETEO_URL = "https://api.open-meteo.com/v1/forecast"
+OPENMETEO_GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
+
+
+def weather_ready(cfg: dict) -> bool:
+    """Has the weather source been filled in enough to ask for a forecast?"""
+    if cfg.get("provider") == "openmeteo":
+        return bool(cfg.get("latitude") and cfg.get("longitude"))
+    return bool(cfg.get("station_id") and cfg.get("token"))
+
+
 class Weather:
     def __init__(self, cfg: dict, tz: ZoneInfo):
         self.cfg = cfg
         self.tz = tz
+
+    # ---- Open-Meteo: free, no account or key, needs only a place ----
+
+    def openmeteo_url(self) -> str:
+        u = {"temp": "f", "wind": "mph", "precip": "in"}
+        u.update(self.cfg.get("units") or {})
+        q = {
+            "latitude": self.cfg["latitude"], "longitude": self.cfg["longitude"],
+            "current": "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,"
+                       "wind_gusts_10m,wind_direction_10m,precipitation,pressure_msl,uv_index",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
+                     "precipitation_sum,sunrise,sunset",
+            "temperature_unit": "celsius" if u["temp"] == "c" else "fahrenheit",
+            "wind_speed_unit": {"mph": "mph", "kph": "kmh", "mps": "ms", "kts": "kn"}.get(u["wind"], "mph"),
+            "precipitation_unit": "mm" if u["precip"] == "mm" else "inch",
+            "timezone": getattr(self.tz, "key", None) or "auto",
+            "forecast_days": 10,
+        }
+        return f"{self.cfg.get('openmeteo_url', OPENMETEO_URL)}?{urllib.parse.urlencode(q)}"
+
+    def fetch_openmeteo(self) -> dict:
+        if not weather_ready(self.cfg):
+            raise UpstreamError("Choose your town in Settings → Weather")
+        return self.normalize_openmeteo(http_json(self.openmeteo_url()))
+
+    def normalize_openmeteo(self, raw: dict) -> dict:
+        if not isinstance(raw, dict) or raw.get("error"):
+            raise UpstreamError(f"Open-Meteo: {raw.get('reason', 'error') if isinstance(raw, dict) else 'error'}")
+        cur = raw.get("current") or {}
+        d = raw.get("daily") or {}
+        u = {"temp": "f", "wind": "mph", "precip": "in", "pressure": "inhg"}
+        u.update(self.cfg.get("units") or {})
+
+        def icon(code, night=False):
+            name, text = WMO.get(code if isinstance(code, int) else -1, ("cloudy", ""))
+            if night and name in ("clear", "partly-cloudy"):
+                name += "-night"
+            elif name in ("clear", "partly-cloudy"):
+                name += "-day"
+            return name, text
+
+        def at(key, i):
+            col = d.get(key)
+            return col[i] if isinstance(col, list) and i < len(col) else None
+
+        def epoch(s):
+            try:
+                return int(dt.datetime.fromisoformat(s).replace(tzinfo=self.tz).timestamp())
+            except (TypeError, ValueError):
+                return None
+
+        daily = []
+        for i, day in enumerate(d.get("time") or []):
+            name, text = icon(at("weather_code", i))
+            daily.append({
+                "date": day, "high": _num(at("temperature_2m_max", i)), "low": _num(at("temperature_2m_min", i)),
+                "icon": name, "conditions": text, "pop": _num(at("precipitation_probability_max", i)) or 0,
+                "sunrise": epoch(at("sunrise", i)), "sunset": epoch(at("sunset", i)),
+            })
+        name, text = icon(cur.get("weather_code"), night=cur.get("is_day") == 0)
+        deg = _num(cur.get("wind_direction_10m"))
+        hpa = _num(cur.get("pressure_msl"))
+        if hpa is not None and u["pressure"] == "inhg":
+            hpa = round(hpa * 0.02953, 2)
+        label = self.cfg.get("station_name")
+        if not label or label == "Tempest":
+            label = (self.cfg.get("place") or "").split(",")[0].strip() or "Weather"     # "Springfield, Missouri, ..." -> "Springfield"
+        return {
+            "station": label,
+            "units": {"temp": UNIT_LABEL.get(u["temp"], "F"), "wind": UNIT_LABEL.get(u["wind"], "mph"),
+                      "precip": UNIT_LABEL.get(u["precip"], "in")},
+            "current": {
+                "temp": _num(cur.get("temperature_2m")), "feelsLike": _num(cur.get("apparent_temperature")),
+                "conditions": text, "icon": name, "humidity": _num(cur.get("relative_humidity_2m")),
+                "windAvg": _num(cur.get("wind_speed_10m")), "windGust": _num(cur.get("wind_gusts_10m")),
+                "windDir": CARDINALS[int((deg % 360) / 22.5 + 0.5) % 16] if deg is not None else "",
+                "precipToday": _num(at("precipitation_sum", 0)), "uv": _num(cur.get("uv_index")),
+                "pressure": hpa, "pressureTrend": "",
+            },
+            "daily": daily[:10],
+            "updated": int(time.time()),
+        }
+
+    def search_places(self, query: str) -> list:
+        """Find a town by name, through Open-Meteo's free place search."""
+        query = " ".join(str(query).split())[:60]
+        if len(query) < 2:
+            return []
+        q = urllib.parse.urlencode({"name": query, "count": 8, "language": "en", "format": "json"})
+        raw = http_json(f"{self.cfg.get('geocode_url', OPENMETEO_GEOCODE_URL)}?{q}")
+        out = []
+        for r in (raw.get("results") or []) if isinstance(raw, dict) else []:
+            lat, lon = _num(r.get("latitude")), _num(r.get("longitude"))
+            if lat is None or lon is None:
+                continue
+            where = ", ".join(str(x) for x in (r.get("admin1"), r.get("country")) if x)
+            out.append({"name": str(r.get("name") or "")[:60], "where": where[:80],
+                        "latitude": round(lat, 4), "longitude": round(lon, 4)})
+        return out
 
     def url(self) -> str:
         units = {"temp": "f", "wind": "mph", "precip": "in", "pressure": "inhg", "distance": "mi"}
@@ -1019,6 +1162,8 @@ class Weather:
         return f"{self.cfg.get('base_url', TEMPEST_URL)}?{urllib.parse.urlencode(q)}"
 
     def fetch(self) -> dict:
+        if self.cfg.get("provider") == "openmeteo":
+            return self.fetch_openmeteo()
         if not self.cfg.get("station_id") or not self.cfg.get("token"):
             raise UpstreamError("Add your Tempest station ID and token in Settings → Weather")
         return self.normalize(http_json(self.url()))
@@ -2152,7 +2297,7 @@ class App:
         c = self.config
         dev = dev or {}
         own_pages = dev.get("pages") or {}
-        has = {"weather": bool(c["tempest"]["station_id"] and c["tempest"]["token"]),
+        has = {"weather": weather_ready(c["tempest"]),
                "cameras": bool(c["ha"]["enabled"] and c["ha"]["cameras"]),
                "photos": bool(self.cached_photos()),
                "stocks": bool(c["stocks"]["enabled"] and c["stocks"]["symbols"])}
@@ -2964,6 +3109,12 @@ def make_handler(app: App):
             if name in ("assistant/state", "assistant/diff", "assistant/patch"):
                 code, obj = app.assistant_state() if name == "assistant/state" else app.assistant_call("GET", "/" + name.split("/")[1])
                 return self._json(code, obj)
+            if name == "weather/search":
+                try:
+                    found = Weather(app.config["tempest"], app.tz).search_places((q or {}).get("q", [""])[0])
+                    return self._json(200, {"results": found})
+                except UpstreamError as e:
+                    return self._json(502, {"error": str(e)})
             if name == "stocks/search":
                 try:
                     return self._json(200, {"results": app.stock_search((q or {}).get("q", [""])[0])})

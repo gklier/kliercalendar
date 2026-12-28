@@ -28,7 +28,7 @@ flowchart TB
         launcher --> screen
     end
     browser["Phone / laptop<br/>web/admin/ (settings)"]
-    outside["Google Calendar (CalDAV)<br/>Google Maps Routes<br/>Tempest · Yahoo Finance<br/>Home Assistant"]
+    outside["Google Calendar (CalDAV)<br/>Google Maps Routes<br/>Open-Meteo or Tempest · Yahoo Finance<br/>Home Assistant"]
     outside --> sources
     cage -- "GET /api/*" --> handler
     launcher -- "GET /api/screen-url (TV key)" --> handler
@@ -63,7 +63,7 @@ Standard-library `ThreadingHTTPServer`; the packages are `icalendar`, `recurring
 | `public_settings()` | What the settings site sees: every secret replaced by "set or not" |
 | `Source` | A cache with *stale on error* and a 60 s back-off; one per data feed |
 | `HomeAssistant` | Reads Home Assistant's REST API with a token the server keeps: status tiles (`ha_describe()` decides the wording and color), which cameras have motion, and still pictures from the chosen cameras (fetched once and shared for a quarter second between screens, so several TVs don't multiply the load) |
-| `Weather`, `Calendars`, `Drive`, `Stocks` | Fetch and normalize Tempest, CalDAV/iCal, Google Routes and Yahoo Finance (through the `yfinance` package) |
+| `Weather`, `Calendars`, `Drive`, `Stocks` | Fetch and normalize Open-Meteo or Tempest, CalDAV/iCal, Google Routes and Yahoo Finance (through the `yfinance` package) |
 | `MapsBudget` | Counts Google Maps reads on disk; each day may use what's left divided by the days left in the month |
 | `merge_copies()` | One event per thing: copies with the same title, start and end become one, listing every calendar |
 | `sleep_status()` | Whether the screen should be asleep now (weekday rules, overnight spans, manual override), and until when |

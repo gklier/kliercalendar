@@ -1639,6 +1639,111 @@ class HADescribeTest(unittest.TestCase):
                 self.assertIn(f"    {icon}: '", js, icon)
 
 
+OPENMETEO_SAMPLE = {
+    "current": {"time": "2026-12-27T20:30", "temperature_2m": 40.6, "apparent_temperature": 35.6, "relative_humidity_2m": 85,
+                "weather_code": 3, "is_day": 0, "wind_speed_10m": 4.5, "wind_gusts_10m": 10.7, "wind_direction_10m": 41,
+                "precipitation": 0.0, "pressure_msl": 1024.0, "uv_index": 0.0},
+    "daily": {"time": ["2026-12-27", "2026-12-28", "2026-12-29"], "weather_code": [3, 63, 0],
+              "temperature_2m_max": [47.0, 51.2, 44.5], "temperature_2m_min": [33.1, 42.2, 39.8],
+              "precipitation_probability_max": [10, 100, 0], "precipitation_sum": [0.0, 1.456, 0.0],
+              "sunrise": ["2026-12-27T07:18", "2026-12-28T07:19", "2026-12-29T07:19"],
+              "sunset": ["2026-12-27T16:35", "2026-12-28T16:36", "2026-12-29T16:36"]},
+}
+
+
+class OpenMeteoTest(unittest.TestCase):
+    tz = server.ZoneInfo("America/New_York")
+    cfg = {"provider": "openmeteo", "latitude": "40.71", "longitude": "-74.01", "place": "New York",
+           "station_name": "Tempest", "units": {"temp": "f", "wind": "mph", "precip": "in", "pressure": "inhg"}}
+
+    def test_translates_the_forecast_into_the_shape_the_screen_reads(self):
+        w = server.Weather(self.cfg, self.tz).normalize_openmeteo(OPENMETEO_SAMPLE)
+        self.assertEqual(w["station"], "New York")                       # the default "Tempest" name is not shown
+        self.assertEqual(w["current"]["temp"], 40.6)
+        self.assertEqual(w["current"]["icon"], "cloudy")
+        self.assertEqual(w["current"]["windDir"], "NE")
+        self.assertEqual(w["current"]["pressure"], 30.24)                 # hPa to inches of mercury
+        self.assertEqual(w["units"], {"temp": "F", "wind": "mph", "precip": "in"})
+        self.assertEqual([d["icon"] for d in w["daily"]], ["cloudy", "rainy", "clear-day"])
+        self.assertEqual(w["daily"][1]["pop"], 100)
+        self.assertEqual(w["daily"][0]["date"], "2026-12-27")
+        sunrise = dt.datetime.fromtimestamp(w["daily"][0]["sunrise"], self.tz)
+        self.assertEqual((sunrise.hour, sunrise.minute), (7, 18))         # local time, not UTC
+
+    def test_night_gets_a_night_icon(self):
+        sample = {**OPENMETEO_SAMPLE, "current": {**OPENMETEO_SAMPLE["current"], "weather_code": 0, "is_day": 0}}
+        self.assertEqual(server.Weather(self.cfg, self.tz).normalize_openmeteo(sample)["current"]["icon"], "clear-night")
+
+    def test_every_weather_code_picks_an_icon_the_screen_knows(self):
+        known = ("clear", "partly", "cloud", "fog", "rain", "sleet", "snow", "thunder")
+        for code, (icon, text) in server.WMO.items():
+            self.assertTrue(any(k in icon for k in known), code)
+            self.assertTrue(text, code)
+
+    def test_asks_for_the_units_chosen(self):
+        cfg = {**self.cfg, "units": {"temp": "c", "wind": "kph", "precip": "mm", "pressure": "hpa"}}
+        url = server.Weather(cfg, self.tz).openmeteo_url()
+        for part in ("temperature_unit=celsius", "wind_speed_unit=kmh", "precipitation_unit=mm", "latitude=40.71", "timezone=America%2FNew_York"):
+            self.assertIn(part, url)
+        w = server.Weather(cfg, self.tz).normalize_openmeteo(OPENMETEO_SAMPLE)
+        self.assertEqual(w["current"]["pressure"], 1024.0)                # left in hPa when not asked for inches
+
+    def test_needs_a_place_before_it_will_fetch(self):
+        empty = {**self.cfg, "latitude": "", "longitude": ""}
+        self.assertFalse(server.weather_ready(empty))
+        self.assertTrue(server.weather_ready(self.cfg))
+        self.assertFalse(server.weather_ready({"station_id": "1", "token": ""}))      # Tempest still needs both
+        self.assertTrue(server.weather_ready({"station_id": "1", "token": "t"}))
+        with self.assertRaises(server.UpstreamError):
+            server.Weather(empty, self.tz).fetch()
+
+    def test_an_error_from_the_service_is_reported_not_shown_as_weather(self):
+        with self.assertRaises(server.UpstreamError):
+            server.Weather(self.cfg, self.tz).normalize_openmeteo({"error": True, "reason": "Latitude must be in range"})
+
+    def test_missing_fields_do_not_crash(self):
+        w = server.Weather(self.cfg, self.tz).normalize_openmeteo({"current": {}, "daily": {}})
+        self.assertIsNone(w["current"]["temp"])
+        self.assertEqual(w["daily"], [])
+
+    def test_settings_validation(self):
+        base = server.deep_merge(server.DEFAULT_CONFIG, {})
+        c = server.apply_settings(base, {"tempest": {"provider": "openmeteo", "latitude": " 40.71234567 ", "longitude": "-74.0", "place": "New York"}})
+        self.assertEqual((c["tempest"]["provider"], c["tempest"]["latitude"], c["tempest"]["longitude"]), ("openmeteo", "40.7123", "-74"))
+        for patch, words in (({"provider": "weatherbug"}, "Weather source"), ({"latitude": "north"}, "number"),
+                             ({"latitude": "95"}, "between"), ({"longitude": "181"}, "between")):
+            with self.assertRaises(ValueError) as ctx:
+                server.apply_settings(base, {"tempest": patch})
+            self.assertIn(words, str(ctx.exception))
+        cleared = server.apply_settings(c, {"tempest": {"latitude": "", "longitude": ""}})
+        self.assertEqual(cleared["tempest"]["latitude"], "")
+
+    def test_place_search(self):
+        class Geo(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({"results": [
+                    {"name": "Springfield", "latitude": 37.21533, "longitude": -93.29824, "admin1": "Missouri", "country": "United States"},
+                    {"name": "Nowhere"}]}).encode()                  # a result without coordinates is skipped
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Geo)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            cfg = {**self.cfg, "geocode_url": f"http://127.0.0.1:{srv.server_port}/search"}
+            found = server.Weather(cfg, self.tz).search_places("Springfield")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        self.assertEqual(found, [{"name": "Springfield", "where": "Missouri, United States", "latitude": 37.2153, "longitude": -93.2982}])
+        self.assertEqual(server.Weather(self.cfg, self.tz).search_places("x"), [])     # too short to search
+
+
 class SettingsValidationTest(unittest.TestCase):
     base = server.deep_merge(server.DEFAULT_CONFIG, {})
 
