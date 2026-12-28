@@ -10,7 +10,7 @@
 ![Raspberry Pi](https://img.shields.io/badge/Raspberry%20Pi-4-A22846?logo=raspberrypi&logoColor=white)
 ![Home Assistant](https://img.shields.io/badge/Home%20Assistant-optional-18BCF2?logo=homeassistant&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-3-brightgreen)
-![Tests](https://img.shields.io/badge/tests-118%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-127%20passing-brightgreen)
 
 <br>
 
@@ -63,7 +63,7 @@ You need two things: a machine with Docker for the server (a NAS, a spare PC, a 
 ```bash
 git clone https://github.com/gklier/kliercalendar.git
 cd kliercalendar
-mkdir data && sudo chown -R 1000:1000 data     # the container runs as user 1000
+mkdir data && sudo chown -R 1000:1000 data     # the server runs as user 1000
 docker compose up -d --build
 ```
 
@@ -85,12 +85,12 @@ In the settings, with **Expert settings** switched on:
 | Page | What to add | Where to get it |
 |---|---|---|
 | **Calendars** | The Google account's email and an **app password** | [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) (the account needs 2-Step Verification) |
-| **Weather** | Station ID and access token | [tempestwx.com](https://tempestwx.com) |
+| **Weather** | **Open-Meteo**: just type your town (free, no account or key). **Tempest**: station ID and access token | [open-meteo.com](https://open-meteo.com) · [tempestwx.com](https://tempestwx.com) |
 | **Drive times** | A Google Maps **Routes API** key and the addresses | [console.cloud.google.com](https://console.cloud.google.com) |
 | **Smart home** | Home Assistant's address and a long-lived access token | In Home Assistant: your profile, Security, Long-lived access tokens. See [docs/home-assistant.md](docs/home-assistant.md) |
 | **Stocks** | Just tickers: no key | Look them up by name on the page. Prices come from Yahoo Finance through the [yfinance](https://pypi.org/project/yfinance/) package |
 
-Keys are stored on the server only and never shown again, in the browser or in the logs. Every source is optional. The dashboard shows what you have connected.
+Keys are stored on the server only and never shown again, in the browser or in the logs. Every source is optional. The dashboard shows what you have connected. The weather works without any account: choose **Open-Meteo** and pick your town. Open-Meteo only learns the coordinates of the town you chose. Weather data by [Open-Meteo.com](https://open-meteo.com), licensed CC BY 4.0.
 
 ### 3 · Make a key for the screen
 
@@ -113,7 +113,7 @@ Pick one:
 <td width="340"><img src="docs/images/fire-tv-banner.png" width="320" alt="The Family Dashboard app's banner for the Fire TV app list"></td>
 <td>
 
-The **Family Dashboard TV** app is a tiny full-screen app (about 150 KB) that works on **Fire OS 5 and newer**, so it suits sticks that are too old for anything else. It opens by itself at boot, keeps the screen awake, reconnects when the server restarts, and brings the dashboard back a few seconds after someone presses Home. You control it with the normal Fire TV remote.
+The **Dashboard Display** app is a tiny full-screen app (about 150 KB) that works on **Fire OS 5 and newer**, so it suits sticks that are too old for anything else. It opens by itself at boot, keeps the screen awake, reconnects when the server restarts, and brings the dashboard back a few seconds after someone presses Home. You control it with the normal Fire TV remote.
 
 </td>
 </tr>
@@ -135,7 +135,7 @@ Search for **Downloader** (by AFTVnews) in the Fire TV's search, install it and 
 
 1. In Downloader's address box, enter:
    ```
-   https://github.com/gklier/kliercalendar/releases/latest/download/family-dashboard-tv.apk
+   https://github.com/gklier/kliercalendar/releases/latest/download/family-dashboard-display.apk
    ```
 2. Choose **Go**. When the download finishes, choose **Install**.
 3. If Fire OS asks, allow Downloader to install unknown apps, then choose **Install** again.
@@ -143,7 +143,7 @@ Search for **Downloader** (by AFTVnews) in the Fire TV's search, install it and 
 
 ### Step 4 · Pair it with your dashboard
 
-1. Open **Family Dashboard** from the **Apps** row (called **Your Apps & Channels** on newer Fire OS). If it isn't there, go to **Settings → Applications → Manage Installed Applications → Family Dashboard → Launch application**. The setup screen appears the first time.
+1. Open **Dashboard Display** from the **Apps** row (called **Your Apps & Channels** on newer Fire OS). If it isn't there, go to **Settings → Applications → Manage Installed Applications → Dashboard Display → Launch application**. The setup screen appears the first time.
 2. Type or paste the address from step 3 of the quick start, then choose **Save and open**.
    - *Typing with a remote is slow.* Hold the microphone button and speak the address, or use the **Fire TV app** on your phone, which has a keyboard.
 3. The dashboard appears.
@@ -227,7 +227,7 @@ To update an installed Pi later: `git pull && sudo ./pi/install-display.sh && su
 | 📅 **Calendar** | One to four weeks from every calendar in a Google account (plus any iCal link). Starts **today** or on **Sunday** as a week. Each event's title is in its person's color; all-day events are filled, so the two read apart. An event on several calendars shows **once**, in each person's color. |
 | 🗓 **Today panel** | The next event large, with its countdown, and the rest of the day below. Fits a tall column or a wide, short box. |
 | 🚗 **When to leave** | Drive time, live traffic and a "Leave by" time for events with an address, plus always-on times to four places, inside a **monthly Google Maps budget** that paces itself. |
-| 🌦 **Weather** | From a Tempest station, with four days ahead and a **sky** that follows the real weather and the time of day. |
+| 🌦 **Weather** | From **Open-Meteo** (free, no account: pick your town) or your own **Tempest** station. The week ahead, and a **sky** that follows the real weather and the time of day. |
 | 📈 **Stock bar** | A continuous ticker of stocks, ETFs, funds, indexes and crypto, with no account or key. |
 | 🔒 **Smart home** | Home Assistant locks, doors, garage, alarm and who's home in one strip ("All secure", or what needs a look), a camera tile, a **four-camera wall** at about two frames a second, and a pop-up when a camera sees motion. |
 | 🖼 **Backgrounds** | The weather sky, family photos, one photo, gradients or a flat color. Light, dark, or automatic by sunrise and sunset. |
@@ -284,13 +284,13 @@ flowchart LR
     subgraph outside["Outside services · HTTPS"]
         GC["Google Calendar<br/>CalDAV"]
         GM["Google Maps<br/>Routes API"]
-        TW["Tempest<br/>weather"]
+        TW["Open-Meteo or Tempest<br/>weather"]
         YF["Yahoo Finance<br/>quotes"]
     end
     HA["Home Assistant<br/>locks · doors · cameras"]
-    S[("Dashboard server<br/>Python · one container<br/>/data = settings, photos")]
-    A["Assistant (optional)<br/>Claude Code · own container"]
-    FT["Fire TV<br/>Family Dashboard TV app"]
+    S[("Dashboard server<br/>Python · one small server<br/>/data = settings, photos")]
+    A["Assistant (optional)<br/>Claude Code · its own small server"]
+    FT["Fire TV<br/>Dashboard Display app"]
     PI["Raspberry Pi<br/>cage + Chromium"]
     TB["Tablet · any browser"]
     B["Settings<br/>any browser"]
@@ -363,7 +363,7 @@ The settings have a **Help** page with a plain "do this first" line for each pro
 
 - **One conversation and one memory for the whole house.** Both live on the server, so every phone and laptop sees the same history and the same knowledge of your setup.
 - **It only proposes.** It edits a copy of the code and runs the tests; you see the change. **Apply** runs the tests again, commits, and builds a new image. Nothing reaches a screen until you update the stack.
-- **Kept apart.** It runs in its own container with no Docker access, reachable only through the dashboard after you sign in. A small helper on the host builds the image from the exact commit you approved.
+- **Kept apart.** It runs as its own small server with no Docker access, reachable only through the dashboard after you sign in. A small helper on the host builds the image from the exact commit you approved.
 
 <details>
 <summary><b>Set it up</b></summary>
@@ -407,10 +407,10 @@ venv/bin/python server/server.py --config /tmp/fd/config.json --state-dir /tmp/f
 The TV page also runs from any static file server (`cd web && python3 -m http.server`, then `?mode=demo`; add `&busy=1` for a crowded status strip). In a desktop browser the arrow keys, Enter and Escape do what the Fire TV remote does.
 
 <details>
-<summary><b>Tests</b> (118 in all)</summary>
+<summary><b>Tests</b> (127 in all)</summary>
 
 ```bash
-cd server && ../venv/bin/python -m unittest test_server test_chaos    # 96: the server, plus hostile input, lying services, damaged data
+cd server && ../venv/bin/python -m unittest test_server test_chaos    # 105: the server, plus Open-Meteo, hostile input, lying services, damaged data
 cd pi && python3 -m unittest test_resilience test_kiosk_setup          # 16: the TV launcher, outage recovery, the network watchdog
 cd assistant && python3 -m unittest test_service                       # 6: the assistant, with a stand-in for Claude
 ```
@@ -433,7 +433,7 @@ The APK is written to `android/app/build/outputs/apk/release/`. See [android/REA
 ```
 server/      Python server and its tests, plus an example starting config
 web/         The TV page; web/admin/ the settings site; web/remote/ the phone remote; web/tablet/ the tablet companion
-android/     The Fire TV and Android TV app (Family Dashboard TV)
+android/     The Fire TV and Android TV app (Dashboard Display)
 pi/          The Pi installer, TV launcher, screen sleep and network watchdog
 assistant/   The optional built-in assistant and its host build helper
 tools/       Helper scripts (SD-card image backup)

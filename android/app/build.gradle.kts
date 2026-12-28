@@ -3,18 +3,18 @@ plugins {
 }
 
 android {
-    namespace = "app.familydashboard.tv"
+    namespace = "app.familydashboard.display"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "app.familydashboard.tv"
+        applicationId = "app.familydashboard.display"
         // API 22 = Fire OS 5, the oldest Fire TV software this app supports.
         minSdk = 22
         // Kept at 30 (Fire OS 8 / Android 11) on purpose: this app is sideloaded,
         // and a lower target avoids background-start rules that do not help a kiosk.
         targetSdk = 30
-        versionCode = 8
-        versionName = "0.4.1"
+        versionCode = 9
+        versionName = "0.5.0"
     }
 
     // Release signing is optional. Set these environment variables to sign with

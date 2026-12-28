@@ -1076,7 +1076,7 @@
   // Back closes a camera or leaves the picking. The Android app sends its Back button to window.fdBack().
 
   // A Fire TV (or the app made for it) has a remote, so the phone-remote QR code is only clutter there
-  const TV_REMOTE = /FamilyDashboardTV|\bAFT[A-Z0-9]+\b/.test(navigator.userAgent || "");
+  const TV_REMOTE = /DashboardDisplay|\bAFT[A-Z0-9]+\b/.test(navigator.userAgent || "");
   const nav = { on: false, el: null, at: 0 };
 
   function navTargets() {

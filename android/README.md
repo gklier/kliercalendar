@@ -1,6 +1,6 @@
-# Family Dashboard TV (Android and Fire TV app)
+# Dashboard Display (Android and Fire TV app)
 
-A tiny full-screen app that shows the dashboard's TV page on a Fire TV or Android TV device. It needs no libraries and the APK is about 150 KB.
+A tiny full-screen app that shows the dashboard's screen page on a Fire TV, an Android TV or another Android device. It needs no libraries and the APK is about 150 KB.
 
 To install the finished app on a TV, follow [the Fire TV guide](../docs/FIRE-TV.md). This page is for building it yourself.
 
@@ -44,7 +44,7 @@ Install every update with the same key. Android will not install an update signe
 ## Set an address without typing on the remote
 
 ```
-adb shell am start -n app.familydashboard.tv/.MainActivity --es url "http://your-server:8080/tv#k=your-key"
+adb shell am start -n app.familydashboard.display/.MainActivity --es url "http://your-server:8080/tv#k=your-key"
 ```
 
 ## Files

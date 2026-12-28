@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Family Dashboard TV launcher, started by the family-tv service under cage. It asks
+# Family Dashboard display launcher, started by the family-tv service under cage. It asks
 # the dashboard server which page to show, opens the browser there, and checks every
 # few seconds: when the answer changes ("Reload the TV"), it reopens the browser.
 # If the server never answers, the TV shows a waiting page and keeps trying.

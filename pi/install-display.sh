@@ -64,7 +64,7 @@ session  required pam_systemd.so
 EOF
 cat > /etc/systemd/system/family-tv.service <<EOF
 [Unit]
-Description=Family Dashboard TV (Chromium in cage)
+Description=Family Dashboard display (Chromium in cage)
 After=systemd-user-sessions.service plymouth-quit-wait.service network-online.target
 Wants=network-online.target
 Conflicts=getty@tty1.service
@@ -113,7 +113,7 @@ fi
 echo "==> Keeping the network alive (router outages)"
 cat > /etc/systemd/system/family-tv-net.service <<EOF
 [Unit]
-Description=Family Dashboard TV: check the home network connection
+Description=Family Dashboard display: check the home network connection
 
 [Service]
 Type=oneshot

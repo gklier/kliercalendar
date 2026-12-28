@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Family Dashboard</string>
+    <string name="app_name">Dashboard Display</string>
 
     <string name="status_loading">Loading the dashboard…</string>
     <string name="status_retrying">Trying again…</string>

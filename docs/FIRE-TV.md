@@ -1,6 +1,6 @@
 # Fire TV and Android TV screens
 
-Turn an old Fire TV stick or box into a dedicated Family Dashboard screen. The **Family Dashboard TV** app is a small full-screen app that shows the dashboard, comes back by itself after a restart, and brings the dashboard back when someone presses Home. It is about 150 KB and works on Fire OS 5 and newer.
+Turn an old Fire TV stick or box into a dedicated Family Dashboard screen. The **Dashboard Display** app is a small full-screen app that shows the dashboard, comes back by itself after a restart, and brings the dashboard back when someone presses Home. It is about 150 KB and works on Fire OS 5 and newer.
 
 - [What you need](#what-you-need)
 - [Install](#install)
@@ -38,16 +38,16 @@ Open the Fire TV search and look for **Downloader** by AFTVnews. Install it and 
 In Downloader's address box, type this address and choose **Go**:
 
 ```
-https://github.com/gklier/kliercalendar/releases/latest/download/family-dashboard-tv.apk
+https://github.com/gklier/kliercalendar/releases/latest/download/family-dashboard-display.apk
 ```
 
-If you'd rather browse, open the project's **Releases** page on GitHub and pick `family-dashboard-tv.apk`.
+If you'd rather browse, open the project's **Releases** page on GitHub and pick `family-dashboard-display.apk`.
 
 When the download finishes, choose **Install**, then **Done** (not Open yet). Downloader will offer to delete the file. Choose **Delete**; you don't need it any more.
 
 ### 4. Connect it to your dashboard
 
-1. Open **Family Dashboard** from the **Apps** row (called **Your Apps & Channels** on newer Fire OS). If it isn't there, go to **Settings → Applications → Manage Installed Applications → Family Dashboard → Launch application**.
+1. Open **Dashboard Display** from the **Apps** row (called **Your Apps & Channels** on newer Fire OS). If it isn't there, go to **Settings → Applications → Manage Installed Applications → Dashboard Display → Launch application**.
 2. The first time, the setup screen opens. Type or paste the screen address from the pop-up into the box and choose **Save and open**.
    - Typing with a Fire remote is slow. Hold the microphone button and speak the address, or use the **Fire TV app** on your phone, which has a keyboard.
    - A bare server address such as `server:8080` also works if you only want to try it, but the page will then ask for a key.
@@ -120,8 +120,8 @@ If you have a computer on the same network, `adb` is quicker than typing on the 
 
 ```
 adb connect FIRE-TV-ADDRESS:5555
-adb install family-dashboard-tv.apk
-adb shell am start -n app.familydashboard.tv/.MainActivity --es url "http://your-server:8080/tv#k=your-key"
+adb install family-dashboard-display.apk
+adb shell am start -n app.familydashboard.display/.MainActivity --es url "http://your-server:8080/tv#k=your-key"
 ```
 
 3. Accept the **Allow USB debugging?** prompt on the TV the first time you connect.
@@ -167,7 +167,7 @@ This list says what has really been tried. It is not a promise about anything el
 
 **Update:** repeat step 3 of the install with the new file. It installs over the old version and keeps your saved address. Releases are signed with the same key, so no uninstall is needed.
 
-**Remove:** **Settings → Applications → Manage Installed Applications → Family Dashboard → Uninstall.** Amazon's home screen is never changed, so nothing else needs undoing.
+**Remove:** **Settings → Applications → Manage Installed Applications → Dashboard Display → Uninstall.** Amazon's home screen is never changed, so nothing else needs undoing.
 
 ## What the app does and doesn't do
 
