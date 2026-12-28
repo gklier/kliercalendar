@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Family Dashboard</string>
+
+    <string name="status_loading">Loading the dashboard…</string>
+    <string name="status_retrying">Trying again…</string>
+    <string name="status_no_address">No dashboard address yet.\n\nPress the Menu button (three lines) on the remote to set one.</string>
+    <string name="status_unreachable">Can\'t reach the dashboard (%1$s).\n\nTrying again every 10 seconds.\nPress Menu to check the address.</string>
+
+    <string name="setup_title">Family Dashboard setup</string>
+    <string name="setup_help">Paste or type the screen address from your dashboard settings (the one that ends in #k= and a key), then choose Save and open. A bare server address such as server:8080 also works.</string>
+    <string name="setup_hint">http://your-server:8080/tv#k=your-key</string>
+    <string name="setup_save">Save and open</string>
+    <string name="setup_forget">Forget address</string>
+    <string name="setup_cancel">Cancel</string>
+    <string name="setup_fire_settings">Fire TV settings</string>
+    <string name="setup_amazon_home">Amazon home (10 min)</string>
+
+    <string name="service_running">Keeping the dashboard on screen</string>
+</resources>
